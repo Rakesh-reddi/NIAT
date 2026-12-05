@@ -60,7 +60,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const items = $input.first().json.events || [];\nreturn items.map(ev => {\n  const appUrl = ev.deliveryConfig?.appUrl || $vars.CGE_APP_URL;\n  const mode = ev.deliveryConfig?.emailDeliveryMode || 'disabled';\n  const slug = typeof ev.payload.campaign_slug === 'string' ? ev.payload.campaign_slug.trim() : '';\n  const code = typeof ev.payload.referral_code === 'string' ? ev.payload.referral_code.trim() : '';\n  const hasReferral = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) && slug !== 'undefined' && slug !== 'null' && code;\n  const refUrl = hasReferral ? `${appUrl}/workshops/${encodeURIComponent(slug)}?code=${encodeURIComponent(code)}` : '';\n  const waUrl = refUrl ? `https://wa.me/?text=${encodeURIComponent('Join me for ' + ev.payload.campaign_name + ': ' + refUrl)}` : '';\n  const referralHtml = refUrl ? `<p>Invite classmates using your personal referral link:<br/><a href=\"${refUrl}\">${refUrl}</a></p><p><a href=\"${waUrl}\">Share on WhatsApp</a></p>` : \"\";\n  const recipient = String((mode === 'test_inbox' ? ev.deliveryConfig?.testRecipient : mode === 'draft' ? ev.payload.email : '') || '').trim();\n  const skipEmail = !/^[^\\s@,;<>]+@[^\\s@,;<>]+\\.[^\\s@,;<>]+$/.test(recipient);\n  return {\n    pairedItem: { item: 0 },\n    json: {\n      outboxId: ev.id,\n      claimToken: ev.claim_token,\n      deliveryMode: mode,\n      skipEmail,\n      recipient,\n      subject: `Confirmed: ${ev.payload.campaign_name}`,\n      htmlBody: `<p>Hi ${ev.payload.student_name},</p><p>You are registered for <strong>${ev.payload.campaign_name}</strong>.</p>${referralHtml}`\n    }\n  };\n});"
+        "jsCode": "const items = $input.first().json.events || [];\nreturn items.map(ev => {\n  const appUrl = ev.deliveryConfig?.appUrl || $vars.CGE_APP_URL;\n  const mode = ev.deliveryConfig?.emailDeliveryMode || 'disabled';\n  const slug = typeof ev.payload.campaign_slug === 'string' ? ev.payload.campaign_slug.trim() : '';\n  const code = typeof ev.payload.referral_code === 'string' ? ev.payload.referral_code.trim() : '';\n  const hasReferral = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) && slug !== 'undefined' && slug !== 'null' && code;\n  const refUrl = hasReferral ? `${appUrl}/workshops/${encodeURIComponent(slug)}?code=${encodeURIComponent(code)}` : '';\n  const waUrl = refUrl ? `https://wa.me/?text=${encodeURIComponent('Join me for ' + ev.payload.campaign_name + ': ' + refUrl)}` : '';\n  const referralHtml = refUrl ? `<p>Invite classmates using your personal referral link:<br/><a href=\"${refUrl}\">${refUrl}</a></p><p><a href=\"${waUrl}\">Share on WhatsApp</a></p>` : \"\";\n  const sendTestConfirmation = mode === 'test_inbox' && ev.deliveryConfig?.allowDemoConfirmation === true;\n  const recipient = String(mode === 'draft' ? ev.payload.email || '' : '').trim();\n  const skipEmail = !sendTestConfirmation && !/^[^\\s@,;<>]+@[^\\s@,;<>]+\\.[^\\s@,;<>]+$/.test(recipient);\n  return {\n    pairedItem: { item: 0 },\n    json: {\n      outboxId: ev.id,\n      claimToken: ev.claim_token,\n      deliveryMode: mode,\n      skipEmail,\n      sendTestConfirmation,\n      recipient,\n      subject: sendTestConfirmation ? `Demo confirmation: ${ev.payload.campaign_name} [CGE-${ev.id.slice(-8)}]` : `Confirmed: ${ev.payload.campaign_name}`,\n      htmlBody: `<p>Hi ${sendTestConfirmation ? \"demo participant\" : ev.payload.student_name},</p><p>You are registered for <strong>${ev.payload.campaign_name}</strong>.</p>${referralHtml}`\n    }\n  };\n});"
       },
       "id": "cge01-prepare",
       "name": "Prepare Email Content",
@@ -163,6 +163,123 @@
     },
     {
       "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "allow-authorized-test-send",
+              "leftValue": "={{ $json.sendTestConfirmation }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "cge01-route-test-send",
+      "name": "Route Authorized Test Send",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ String($vars.CGE_APP_URL || '').trim().replace(/\\/+$/, '') + '/api/internal/automation/reserve-demo-confirmation' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { id: $json.outboxId, claimToken: $json.claimToken } }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "cge01-reserve",
+      "name": "Reserve Test Confirmation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        680
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Campus Growth Engine API"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "cge01-send-mail",
+      "name": "Send Test Confirmation",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1580,
+        680
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.recipient }}",
+        "subject": "={{ $('Prepare Email Content').item.json.subject }}",
+        "emailType": "html",
+        "message": "={{ $('Prepare Email Content').item.json.htmlBody }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "retryOnFail": false,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ String($vars.CGE_APP_URL || '').trim().replace(/\\/+$/, '') + '/api/internal/automation/complete' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { id: $('Prepare Email Content').item.json.outboxId, claimToken: $('Prepare Email Content').item.json.claimToken, providerReference: $json.id, deliveryStatus: 'sent' } }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "cge01-record-sent",
+      "name": "Record Gmail Message ID",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1820,
+        680
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Campus Growth Engine API"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
         "httpMethod": "POST",
         "path": "cge-registration-confirmation-probe",
         "authentication": "headerAuth",
@@ -199,7 +316,10 @@
     "Optional Instant Webhook": { "main": [[{ "node": "Claim Registration Events", "type": "main", "index": 0 }]] },
     "Claim Registration Events": { "main": [[{ "node": "Prepare Email Content", "type": "main", "index": 0 }]] },
     "Prepare Email Content": { "main": [[{ "node": "Check If Delivery Disabled", "type": "main", "index": 0 }]] },
-    "Check If Delivery Disabled": { "main": [[{ "node": "Report Completion", "type": "main", "index": 0 }], [{ "node": "Create Gmail Draft", "type": "main", "index": 0 }]] },
+    "Check If Delivery Disabled": { "main": [[{ "node": "Report Completion", "type": "main", "index": 0 }], [{ "node": "Route Authorized Test Send", "type": "main", "index": 0 }]] },
+    "Route Authorized Test Send": {"main":[[{"node":"Reserve Test Confirmation","type":"main","index":0}],[{"node":"Create Gmail Draft","type":"main","index":0}]]},
+    "Reserve Test Confirmation": {"main":[[{"node":"Send Test Confirmation","type":"main","index":0}],[]]},
+    "Send Test Confirmation": {"main":[[{"node":"Record Gmail Message ID","type":"main","index":0}],[]]},
     "Create Gmail Draft": { "main": [[{ "node": "Report Completion", "type": "main", "index": 0 }], [{ "node": "Flag Needs Review", "type": "main", "index": 0 }]] },
     "Every 30 Minutes": { "main": [[{ "node": "Claim Registration Events", "type": "main", "index": 0 }]] }
   },

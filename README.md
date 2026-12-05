@@ -57,7 +57,7 @@ flowchart LR
     DB --> Session["Protected baseline and session-scoped records"]
     DB --> Outbox["Transactional automation outbox"]
     Outbox -.-> Worker["Optional n8n registration worker"]
-    Worker -.-> Gmail["Gmail draft workflows · disabled"]
+    Worker -.-> Gmail["Gmail draft and test confirmation workflows"]
 ```
 
 The server validates eligibility, permissions, and session scope. The database stores the shared seed and each reviewer's changes separately. The Supabase server key is used by server-side code. See [system architecture](docs/ARCHITECTURE.md) and [database notes](docs/DATABASE.md).
@@ -102,4 +102,4 @@ npm run build
 npm run test:e2e
 ```
 
-**Optional integrations.** The assessment workspace publishes only CGE-01, the registration worker. Email delivery is disabled. Reviewer outreach writes isolated simulated outbox events. The Automation Center can verify the CGE-01 webhook without processing jobs and shows outbox outcomes separately. The other workflows remain unpublished. Registration, referrals, analytics, and the rules-based growth analyst work independently of n8n. See [n8n setup and verification](docs/N8N_SETUP.md).
+**Optional integrations.** Email delivery is disabled for normal assessment use. An administrator can enable a test-inbox demonstration for a fresh fictional registration. CGE-01 is the only workflow that can send. The other email workflows create drafts when enabled. Automation Center shows the verified webhook receipt, job status, and Gmail message ID after Gmail accepts a demo confirmation. Registration, referrals, analytics, and the rules-based growth analyst work independently of n8n. [Setup and demo instructions](docs/N8N_SETUP.md).

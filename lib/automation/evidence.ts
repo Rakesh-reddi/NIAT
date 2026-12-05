@@ -1,3 +1,4 @@
+import { gmailMessageId, isDemoConfirmation } from "@/lib/automation/demo-confirmation";
 import type { ActivityLog, AutomationOutboxEvent } from "@/types/domain";
 
 export const WORKFLOW_EVENTS = {
@@ -24,13 +25,19 @@ export function workflowEvidence(activity: ActivityLog[]) {
         at: row.created_at,
         result: row.action.endsWith("_completed") ? "completed" as const : "failed" as const,
         simulated: row.is_simulated,
+        sent: row.metadata.delivery_status === "sent",
       } : null];
     })),
   };
 }
 
 export function outboxSummary(row: AutomationOutboxEvent) {
+  const demoConfirmation = isDemoConfirmation(row);
+  const messageId = row.provider_reference ?? "";
   return {
+    demoConfirmation,
+    gmailMessageId: demoConfirmation && row.status === "completed" && gmailMessageId.test(messageId)
+      && messageId !== "delivery-disabled-acknowledged" ? messageId : null,
     id: row.id,
     event_type: row.event_type,
     status: row.status,

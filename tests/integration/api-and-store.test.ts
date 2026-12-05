@@ -1,5 +1,8 @@
 import { POST as runAutomationTest } from "@/app/api/admin/automation/test-run/route";
 import { workflowEvidence } from "@/lib/automation/evidence";
+import { POST as reserveConfirmation } from "@/app/api/internal/automation/reserve-demo-confirmation/route";
+import { POST as completeAutomation } from "@/app/api/internal/automation/complete/route";
+import { outboxSummary } from "@/lib/automation/evidence";
 import { POST as claimAutomation } from "@/app/api/internal/automation/claim/route";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
@@ -57,6 +60,7 @@ describe("Integration: Registration, Concurrency, RBAC, Outbox & Expenses", () =
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   it("keeps draft campaigns private and restricts the reviewer snapshot to the seeded demo", async () => {
@@ -324,6 +328,81 @@ describe("Integration: Registration, Concurrency, RBAC, Outbox & Expenses", () =
     expect(await response.json()).toMatchObject({ ok: true });
     const evidence = workflowEvidence(await activeStore.listAutomationActivity());
     expect(evidence.probe).toMatchObject({ status: "verified", metadata: { executionId: "745" } });
+  });
+
+  it("allows only a fresh authorized demo registration to reserve and record one actual send", async () => {
+    vi.stubEnv("EMAIL_DELIVERY_MODE", "test_inbox");
+    vi.stubEnv("EMAIL_TEST_RECIPIENT", "assignment@example.com");
+    vi.stubEnv("PUBLIC_DEMO_ENABLED", "true");
+    const registration = {
+      campaignSlug: "ai-project-60", name: "Demo Fixture", email: "new-confirmation@example.com",
+      collegeId: "00000000-0000-4000-8010-000000000001", branch: "CSE",
+      academicYear: "4th Year", privacyAcknowledged: true, authorizeDemoConfirmation: true,
+    };
+    const request = (path: string, body: unknown, internal = false) => new NextRequest("http://localhost:3000/api/" + path, {
+      method: "POST", body: JSON.stringify(body),
+      headers: internal ? { "x-cge-internal-secret": process.env.N8N_INTERNAL_SECRET! } : {},
+    });
+    const register = (payload = registration) => postRegister(request("public/register", payload));
+    expect((await register()).status).toBe(403);
+    const admin = LOCAL_SANDBOX_ACCOUNTS.find(account => account.actor.role === "admin")!;
+    mockCookieMap.set(SANDBOX_COOKIE_NAME, signSandboxSessionToken(admin.actor));
+    expect((await register({ ...registration, email: "student@college.example" })).status).toBe(400);
+    const fresh = await register();
+    expect(fresh.status).toBe(201);
+    expect((await fresh.json()).registration).toMatchObject({ confirmationQueued: true, demoIsolated: true });
+    const repeated = await register();
+    expect(repeated.status).toBe(201);
+    expect((await repeated.json()).registration.confirmationQueued).toBe(false);
+    const sessionCookie = fresh.cookies.get("cge_demo_session");
+    if (!sessionCookie) throw new Error("Missing demo session cookie.");
+    mockCookieMap.set(sessionCookie.name, sessionCookie.value);
+    expect((await register()).status).toBe(409);
+
+    const claimed = await claimAutomation(request("internal/automation/claim", {
+      eventType: "registration_confirmation", limit: 50,
+    }, true));
+    const { events } = await claimed.json();
+    const eligible = events.filter((event: { deliveryConfig: { allowDemoConfirmation: boolean } }) =>
+      event.deliveryConfig.allowDemoConfirmation);
+    expect(eligible).toHaveLength(1);
+    const event = eligible[0];
+    expect(event.payload).not.toHaveProperty("email");
+    expect(event.payload).not.toHaveProperty("student_name");
+    expect(event.deliveryConfig.testRecipient).toBeNull();
+    const reserve = (id: string, claimToken: string, internal = true) => reserveConfirmation(
+      request("internal/automation/reserve-demo-confirmation", { id, claimToken }, internal));
+    expect((await reserve(event.id, event.claim_token, false)).status).toBe(401);
+    const historical = events.find((item: { id: string }) => item.id !== event.id);
+    expect((await reserve(historical.id, historical.claim_token)).status).toBe(409);
+
+    vi.stubEnv("EMAIL_DELIVERY_MODE", "disabled");
+    expect((await reserve(event.id, event.claim_token)).status).toBe(409);
+    vi.stubEnv("EMAIL_DELIVERY_MODE", "test_inbox");
+    vi.stubEnv("EMAIL_TEST_RECIPIENT", "different@example.com");
+    expect((await reserve(event.id, event.claim_token)).status).toBe(409);
+    vi.stubEnv("EMAIL_TEST_RECIPIENT", "assignment@example.com");
+    const reservations = await Promise.all([reserve(event.id, event.claim_token), reserve(event.id, event.claim_token)]);
+    expect(reservations.map(response => response.status).sort()).toEqual([200, 409]);
+    expect(await reservations.find(response => response.ok)!.json()).toEqual({ recipient: "assignment@example.com" });
+    const snapshot = await activeStore.getCampaignSnapshot();
+    expect(snapshot.outbox.find(row => row.id === event.id)).toMatchObject({ status: "needs_review" });
+    expect(await activeStore.retryOutboxEvent(event.id)).toBeNull();
+    expect(await activeStore.resolveOutboxNeedsReview(event.id, "failed")).toBeNull();
+    expect(await activeStore.claimOutboxEvents("registration_confirmation", 50, 120)).toEqual([]);
+
+    const complete = (providerReference: string) => completeAutomation(request("internal/automation/complete", {
+      id: event.id, claimToken: event.claim_token, providerReference, deliveryStatus: "sent",
+    }, true));
+    expect((await complete("")).status).toBe(409);
+    expect((await complete("abc123456789")).status).toBe(200);
+    expect((await complete("abc123456789")).status).toBe(409);
+    const completed = (await activeStore.getCampaignSnapshot()).outbox.find(row => row.id === event.id)!;
+    expect(outboxSummary(completed)).toMatchObject({ status: "completed", gmailMessageId: "abc123456789" });
+    expect(workflowEvidence(await activeStore.listAutomationActivity()).jobs["CGE-01"]).toMatchObject({ sent: true });
+    const reviewer = await getPublicDemoSnapshot(activeStore, null);
+    expect(reviewer?.snapshot.outbox.some(row => row.id === event.id)).toBe(false);
+    expect(reviewer?.snapshot.activityLogs.some(row => row.entity_id === event.id)).toBe(false);
   });
 
   it("enriches legacy registration claim payloads from their campaign", async () => {

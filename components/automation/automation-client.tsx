@@ -39,7 +39,7 @@ const WORKFLOW_CATALOG = [
     file: "01-registration-confirmation.json",
     eventType: "registration_confirmation",
     purpose:
-      "Claims pending registration confirmation events, prepares confirmation email + referral link, optionally creates a Gmail draft. Test-inbox mode addresses drafts to the configured inbox.",
+      "Prepares registration confirmations and referral links. Test-inbox mode sends only fresh demo confirmations explicitly authorized by an admin.",
   },
   {
     code: "CGE-02",
@@ -339,8 +339,8 @@ export function AutomationClient({
                       )}
                       {job ? (
                         <div>
-                          {job.result === "failed" ? "Failed job" : "Completed job"}
-                          {job.simulated ? " · Simulated" : ""}
+                          {job.sent ? "Gmail accepted test send" : job.result === "failed" ? "Failed job" : "Completed job"}
+                          {job.simulated ? " · Demo" : ""}
                           <div>{job.at.slice(0, 16).replace("T", " ")} UTC</div>
                         </div>
                       ) : !probe || !isRegistration ? (
@@ -418,7 +418,7 @@ export function AutomationClient({
                     </div>
                     {evt.is_simulated && (
                       <Badge variant="amber" className="mt-1">
-                        Demo/Simulated
+                        {evt.demoConfirmation ? "Demo confirmation" : "Demo/Simulated"}
                       </Badge>
                     )}
                   </TableCell>
@@ -427,12 +427,15 @@ export function AutomationClient({
                   </TableCell>
                   <TableCell>
                     <Badge variant={statusBadge(evt.status)}>
-                      {evt.status}
+                      {evt.gmailMessageId ? "sent" : evt.status}
                     </Badge>
                   </TableCell>
                   <TableCell className="tabular-nums">{evt.attempts}</TableCell>
                   <TableCell className="max-w-[240px] truncate font-mono text-[11px]">
-                    {evt.hasFailure ? "Worker reported a failure" : evt.acknowledgedWithoutDraft ? "Acknowledged without draft" : "—"}
+                    {evt.gmailMessageId ? `Gmail ID: ${evt.gmailMessageId}` :
+                      evt.demoConfirmation && evt.status === "needs_review" ? "Delivery unconfirmed" :
+                      evt.hasFailure ? "Worker reported a failure" :
+                      evt.acknowledgedWithoutDraft ? "Acknowledged without email" : "—"}
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-1">
@@ -444,7 +447,7 @@ export function AutomationClient({
                         <Eye className="h-3.5 w-3.5" />
                         Inspect
                       </Button>
-                      {(evt.status === "failed" ||
+                      {!evt.demoConfirmation && (evt.status === "failed" ||
                         evt.status === "dead_letter") && (
                         <Button
                           size="sm"
@@ -476,8 +479,12 @@ export function AutomationClient({
           {inspecting && (
             <div className="space-y-4 text-xs">
               <p>Attempts {inspecting.attempts} · Updated {inspecting.updated_at}</p>
-              {inspecting.hasFailure && <p>Worker failure details are available in n8n.</p>}
-              {inspecting.status === "needs_review" && (
+              {inspecting.gmailMessageId && <p>Sent · Gmail message ID {inspecting.gmailMessageId}</p>}
+              {inspecting.demoConfirmation && inspecting.status === "needs_review" && (
+                <p>Delivery is unconfirmed. Search Gmail Sent for CGE-{inspecting.id.slice(-8)}. Automatic retry is disabled.</p>
+              )}
+              {inspecting.hasFailure && !inspecting.demoConfirmation && <p>Check the workflow in n8n.</p>}
+              {inspecting.status === "needs_review" && !inspecting.demoConfirmation && (
                 <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">
                   <div className="font-semibold">
                     Human Reconciliation Required

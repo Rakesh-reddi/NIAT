@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { publicRegistrationSchema } from "@/features/registrations/validation";
 import { notifyN8nWebhookNonBlocking } from "@/lib/automation/n8n-trigger";
+import { getAuthenticatedActor } from "@/lib/auth/session";
+import { demoConfirmationKey, getConfirmationInbox, inboxFingerprint } from "@/lib/automation/demo-confirmation";
 import { getDataStore } from "@/lib/db";
 import {
   DEMO_SESSION_COOKIE,
@@ -71,6 +73,18 @@ export async function POST(request: NextRequest) {
     const store = getDataStore();
     const data = parsed.data;
     const campaign = await store.getCampaignBySlug(data.campaignSlug);
+    let confirmationInbox: string | null = null;
+    if (data.authorizeDemoConfirmation) {
+      const actor = await getAuthenticatedActor();
+      if (actor?.role !== "admin") {
+        return NextResponse.json({ ok: false, message: "Admin authorization is required for a confirmation email." }, { status: 403 });
+      }
+      confirmationInbox = getConfirmationInbox();
+      if (!confirmationInbox || campaign?.mode !== "demo" || !isDemoMode() || !isPublicDemoEnabled() ||
+          !data.email.toLowerCase().endsWith("@example.com") || !data.workshopCommunicationPermission) {
+        return NextResponse.json({ ok: false, message: "Enable test inbox mode and use fictional @example.com details with workshop communication allowed." }, { status: 400 });
+      }
+    }
 
     let activeDemoSessionId: string | null = null;
     let shouldSetDemoCookie = false;
@@ -145,13 +159,34 @@ export async function POST(request: NextRequest) {
       return errRes;
     }
 
-    // Never trigger external n8n/email workflows for anonymous demo sessions or when disabled
+    // Keep reviewer registrations isolated. The separately authorized job contains no student contact details.
+    let confirmationQueued = false;
+    let workerOutboxId = result.outboxId;
+    if (confirmationInbox && activeDemoSessionId) {
+      const event = await store.enqueueOutboxEvent({
+        eventType: "registration_confirmation",
+        campaignId: result.campaignId,
+        entityId: result.registrationId,
+        idempotencyKey: demoConfirmationKey + inboxFingerprint(result.campaignId + ":" + data.email),
+        isSimulated: true,
+        payload: {
+          campaign_slug: result.campaignSlug,
+          campaign_name: result.campaignName,
+          referral_code: result.referralCode,
+          inbox_fingerprint: inboxFingerprint(confirmationInbox),
+        },
+      }).catch(() => null);
+      if (event?.entity_id === result.registrationId) {
+        confirmationQueued = true;
+        workerOutboxId = event.id;
+      }
+    }
     const emailMode = process.env.EMAIL_DELIVERY_MODE?.trim() || "disabled";
     let n8nNotified = false;
-    if (!activeDemoSessionId && emailMode !== "disabled") {
+    if (confirmationQueued || (!activeDemoSessionId && emailMode === "draft")) {
       const n8nStatus = await notifyN8nWebhookNonBlocking({
         eventType: "registration_confirmation",
-        outboxId: result.outboxId,
+        outboxId: workerOutboxId,
         campaignId: result.campaignId,
       });
       n8nNotified = n8nStatus.triggered;
@@ -172,6 +207,7 @@ export async function POST(request: NextRequest) {
           referralUrl: `${appUrl}/workshops/${result.campaignSlug}?code=${result.referralCode}`,
           source: result.source,
           demoIsolated: Boolean(activeDemoSessionId),
+          confirmationQueued,
         },
         automationQueued: true,
         n8nNotified,

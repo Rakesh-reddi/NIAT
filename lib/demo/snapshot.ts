@@ -1,3 +1,4 @@
+import { isDemoConfirmation } from "@/lib/automation/demo-confirmation";
 import type { DataStore } from "@/lib/db/store";
 
 export async function getPublicDemoCampaign(store: DataStore) {
@@ -16,6 +17,8 @@ export async function getPublicDemoSnapshot(store: DataStore, demoSessionId: str
   });
   if (snapshot.campaign?.id !== campaign.id || snapshot.campaign.mode !== "demo") return null;
 
+  const privateConfirmations = new Set(snapshot.outbox.filter(isDemoConfirmation).map(row => row.id));
+
   return {
     session: scopedSession,
     snapshot: {
@@ -27,8 +30,10 @@ export async function getPublicDemoSnapshot(store: DataStore, demoSessionId: str
       students: snapshot.students.filter(row => row.is_simulated),
       registrations: snapshot.registrations.filter(row => row.is_simulated),
       analyticsEvents: snapshot.analyticsEvents.filter(row => row.is_simulated),
-      outbox: snapshot.outbox.filter(row => row.is_simulated),
-      activityLogs: snapshot.activityLogs.filter(row => row.is_simulated),
+      outbox: snapshot.outbox.filter(row => row.is_simulated && !privateConfirmations.has(row.id)),
+      activityLogs: snapshot.activityLogs.filter(row => row.is_simulated &&
+        !(row.entity_type === "automation_outbox" && row.entity_id &&
+          (privateConfirmations.has(row.entity_id) || row.metadata.delivery_status === "sent"))),
     },
   };
 }

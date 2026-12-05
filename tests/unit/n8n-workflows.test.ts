@@ -76,7 +76,7 @@ describe("n8n Cloud workflow exports", () => {
 
   it("uses Cloud Header Auth on the preserved internal endpoints and preserves claim request bodies", () => {
     const expectedRequests = [
-      ["POST claim", "POST complete", "POST fail"],
+      ["POST claim", "POST complete", "POST fail", "POST reserve-demo-confirmation", "POST complete"],
       ["POST claim", "POST complete", "POST fail"],
       ["POST claim", "POST complete", "POST fail"],
       ["POST reminders", "POST claim", "POST complete", "POST fail"],
@@ -172,11 +172,12 @@ describe("n8n Cloud workflow exports", () => {
       operator: expect.objectContaining({ type: "boolean", operation: "true" }),
     })]);
     expect(workflow.connections[format.name].main[0].map(edge => edge.node)).toEqual([guard.name]);
-    expect(workflow.connections[guard.name].main[1].map(edge => edge.node)).toEqual([gmail.name]);
+    const draftParent = index === 0 ? "Route Authorized Test Send" : guard.name;
+    expect(workflow.connections[draftParent].main[1].map(edge => edge.node)).toEqual([gmail.name]);
     const parents = Object.entries(workflow.connections).filter(([, edges]) =>
       edges.main.flat().some(edge => edge.node === gmail.name)
     );
-    expect(parents.map(([name]) => name)).toEqual([guard.name]);
+    expect(parents.map(([name]) => name)).toEqual([draftParent]);
 
     const real = "fixture-student@example.com";
     const reportLookup = () => ({ first: () => ({ json: { report: { campaignMode: "demo" } } }) });
@@ -196,7 +197,7 @@ describe("n8n Cloud workflow exports", () => {
     expect(output("test_inbox", "missing-domain").json.skipEmail).toBe(true);
     expect(output("test_inbox", "test@example.com,fixture-student@example.com").json.skipEmail).toBe(true);
     expect(output("test_inbox", " test@example.com ").json).toMatchObject({
-      skipEmail: false, recipient: "test@example.com",
+      skipEmail: index === 0, recipient: index === 0 ? "" : "test@example.com",
     });
     expect(output("draft").json).toMatchObject({
       skipEmail: false, recipient: index === 4 ? vars.CGE_REPORT_RECIPIENT : real,
@@ -214,6 +215,34 @@ describe("n8n Cloud workflow exports", () => {
     } else {
       expect(workflow.connections[guard.name].main[0]).toEqual([]);
     }
+  });
+
+  it("allows only CGE-01 to send and obtains its recipient from the one-time reservation", () => {
+    const [workflow] = workflows;
+    const sendNodes = workflows.flatMap(flow => flow.nodes.filter(node => node.type.endsWith(".gmail") &&
+      node.parameters.resource === "message" && node.parameters.operation === "send"));
+    expect(sendNodes.map(node => node.name)).toEqual(["Send Test Confirmation"]);
+    const send = sendNodes[0];
+    expect(send.parameters).toMatchObject({ sendTo: "={{ $json.recipient }}" });
+    expect(send).toMatchObject({ retryOnFail: false, onError: "continueErrorOutput" });
+    expect(workflow.connections["Check If Delivery Disabled"].main[1][0].node).toBe("Route Authorized Test Send");
+    expect(workflow.connections["Route Authorized Test Send"].main[0][0].node).toBe("Reserve Test Confirmation");
+    expect(workflow.connections["Reserve Test Confirmation"].main).toMatchObject([
+      [{ node: send.name }], [],
+    ]);
+    expect(workflow.connections[send.name].main).toMatchObject([[{ node: "Record Gmail Message ID" }], []]);
+    const format = workflow.nodes.find(node => node.name === "Prepare Email Content")!;
+    const output = (mode: string, allowDemoConfirmation: boolean) => runCode(format, {
+      events: [{ id: "fixture-confirmation", payload: { campaign_slug: "fixture-workshop",
+        campaign_name: "Demo", email: "student@example.com", student_name: "Private Name",
+        referral_code: "REF-TEST" }, deliveryConfig: { emailDeliveryMode: mode, allowDemoConfirmation } }],
+    })[0].json;
+    expect(output("disabled", true)).toMatchObject({ skipEmail: true, sendTestConfirmation: false });
+    expect(output("test_inbox", false)).toMatchObject({ skipEmail: true, sendTestConfirmation: false });
+    const approved = output("test_inbox", true);
+    expect(approved).toMatchObject({ skipEmail: false, sendTestConfirmation: true, recipient: "" });
+    expect(approved.htmlBody).toContain("/workshops/fixture-workshop?code=REF-TEST");
+    expect(approved.htmlBody).not.toContain("Private Name");
   });
 
   it("keeps diagnostics and optional Sheets reporting free of email actions", () => {

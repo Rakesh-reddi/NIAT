@@ -278,6 +278,7 @@ export interface DataStore {
     limit: number,
     leaseSeconds: number
   ): Promise<AutomationOutboxEvent[]>;
+  reserveDemoConfirmation(id: string, claimToken: string, recipient: string): Promise<boolean>;
   completeOutboxEvent(input: {
     id: string;
     claimToken: string;

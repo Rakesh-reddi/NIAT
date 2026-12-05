@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 import { WorkshopRegistrationForm } from "@/components/forms/workshop-registration-form";
 import { Badge } from "@/components/ui/badge";
+import { getAuthenticatedActor } from "@/lib/auth/session";
+import { getConfirmationInbox } from "@/lib/automation/demo-confirmation";
 import { getDataStore } from "@/lib/db";
 import { resolvePublicAppUrl, validateEnv } from "@/lib/env";
 import { formatShortDate } from "@/lib/utils/format";
@@ -70,6 +72,9 @@ export default async function PublicWorkshopPage({
   if (!campaign || !["active", "paused", "completed"].includes(campaign.status)) {
     notFound();
   }
+
+  const canAuthorizeDemoConfirmation = campaign.mode === "demo" && env.demoMode && env.publicDemoEnabled &&
+    Boolean(getConfirmationInbox()) && (await getAuthenticatedActor())?.role === "admin";
 
   const trackingCode =
     typeof query.code === "string" ? query.code.trim() : null;
@@ -225,6 +230,7 @@ export default async function PublicWorkshopPage({
 
           <div id="register" className="lg:col-span-5">
             <WorkshopRegistrationForm
+              canAuthorizeDemoConfirmation={canAuthorizeDemoConfirmation}
               campaignId={campaign.id}
               campaignSlug={campaign.slug}
               campaignName={campaign.name}

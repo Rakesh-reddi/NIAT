@@ -22,6 +22,7 @@ export const publicRegistrationSchema = z
     }),
     workshopCommunicationPermission: z.boolean().default(true),
     marketingPermission: z.boolean().default(false),
+    authorizeDemoConfirmation: z.boolean().optional(),
     trackingCode: z.string().trim().max(64).nullable().optional(),
     utmMetadata: z.record(z.string(), z.string()).optional(),
   })

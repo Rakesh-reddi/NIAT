@@ -24,6 +24,12 @@
   "connections": {
     "Error Trigger": { "main": [[{ "node": "Sanitize Error Details", "type": "main", "index": 0 }]] }
   },
-  "settings": { "executionOrder": "v1" },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveExecutionProgress": false,
+    "saveManualExecutions": false
+  },
   "pinData": {}
 }

@@ -1,3 +1,4 @@
+import { demoConfirmationKey, demoConfirmationReserved, demoConfirmationWindowMs, gmailMessageId, inboxFingerprint, isDemoConfirmation } from "@/lib/automation/demo-confirmation";
 import { randomUUID } from "node:crypto";
 import { buildDemoDataset } from "@/lib/seed/demo-dataset";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
@@ -1042,13 +1043,36 @@ export class SupabaseStore implements DataStore {
     return (data ?? []) as AutomationOutboxEvent[];
   }
 
+  async reserveDemoConfirmation(id: string, claimToken: string, recipient: string): Promise<boolean> {
+    const now = new Date();
+    const { data, error } = await this.db.from("automation_outbox")
+      .update({ status: "needs_review", lease_until: null, last_error: demoConfirmationReserved })
+      .eq("id", id)
+      .eq("claim_token", claimToken)
+      .eq("status", "processing")
+      .eq("event_type", "registration_confirmation")
+      .eq("is_simulated", true)
+      .is("demo_session_id", null)
+      .like("idempotency_key", demoConfirmationKey + "%")
+      .eq("payload->>inbox_fingerprint", inboxFingerprint(recipient))
+      .gt("lease_until", now.toISOString())
+      .lte("created_at", now.toISOString())
+      .gt("created_at", new Date(now.getTime() - demoConfirmationWindowMs).toISOString())
+      .select("id")
+      .maybeSingle();
+    if (error) throw new Error("Could not reserve the Gmail send.");
+    return Boolean(data);
+  }
+
   async completeOutboxEvent(input: {
     id: string;
     claimToken: string;
     providerReference?: string | null;
     deliveryStatus?: "drafted" | "sent" | "completed";
   }): Promise<AutomationOutboxEvent | null> {
-    const { data: evt, error } = await this.db
+    const sent = input.deliveryStatus === "sent";
+    if (sent && !gmailMessageId.test(input.providerReference ?? "")) return null;
+    let query = this.db
       .from("automation_outbox")
       .update({
         status: "completed",
@@ -1057,7 +1081,12 @@ export class SupabaseStore implements DataStore {
         last_error: null,
       })
       .eq("id", input.id)
-      .eq("claim_token", input.claimToken)
+      .eq("claim_token", input.claimToken);
+    query = sent
+      ? query.eq("status", "needs_review").eq("last_error", demoConfirmationReserved)
+          .eq("event_type", "registration_confirmation").like("idempotency_key", demoConfirmationKey + "%")
+      : query.eq("status", "processing");
+    const { data: evt, error } = await query
       .select("*")
       .maybeSingle();
     if (error) throw new Error(error.message);
@@ -1079,7 +1108,7 @@ export class SupabaseStore implements DataStore {
       entity_id: evt.id,
       action: `${evt.event_type}_completed`,
       status: "success",
-      metadata: { provider_reference: input.providerReference ?? null },
+      metadata: { provider_reference: input.providerReference ?? null, delivery_status: input.deliveryStatus ?? "completed" },
       is_simulated: evt.is_simulated,
     });
 
@@ -1098,7 +1127,7 @@ export class SupabaseStore implements DataStore {
       .eq("id", input.id)
       .eq("claim_token", input.claimToken)
       .maybeSingle();
-    if (!evt) return null;
+    if (!evt || evt.status !== "processing") return null;
 
     const status = input.needsReview
       ? "needs_review"
@@ -1118,6 +1147,7 @@ export class SupabaseStore implements DataStore {
       })
       .eq("id", input.id)
       .eq("claim_token", input.claimToken)
+      .eq("status", "processing")
       .select("*")
       .maybeSingle();
     if (error) throw new Error(error.message);
@@ -1153,7 +1183,7 @@ export class SupabaseStore implements DataStore {
       .select("*")
       .eq("id", id)
       .maybeSingle();
-    if (!evt || evt.status === "needs_review" || evt.status === "completed") {
+    if (!evt || isDemoConfirmation(evt as AutomationOutboxEvent) || evt.status === "needs_review" || evt.status === "completed") {
       return null;
     }
     const { data, error } = await this.db
@@ -1165,6 +1195,7 @@ export class SupabaseStore implements DataStore {
         lease_until: null,
       })
       .eq("id", id)
+      .eq("status", evt.status)
       .select("*")
       .maybeSingle();
     if (error) throw new Error(error.message);
@@ -1181,7 +1212,7 @@ export class SupabaseStore implements DataStore {
       .select("*")
       .eq("id", id)
       .maybeSingle();
-    if (!evt || evt.status !== "needs_review") return null;
+    if (!evt || isDemoConfirmation(evt as AutomationOutboxEvent) || evt.status !== "needs_review") return null;
 
     const { data, error } = await this.db
       .from("automation_outbox")
@@ -1190,6 +1221,7 @@ export class SupabaseStore implements DataStore {
         provider_reference: providerReference ?? evt.provider_reference,
       })
       .eq("id", id)
+      .eq("status", evt.status)
       .select("*")
       .maybeSingle();
     if (error) throw new Error(error.message);
@@ -1232,6 +1264,7 @@ export class SupabaseStore implements DataStore {
         .from("registrations")
         .select("id, student_id, referral_code, students(name, normalized_email, do_not_contact)")
         .eq("campaign_id", camp.id)
+        .is("demo_session_id", null)
         .neq("status", "cancelled")
         .eq("workshop_communication_permission", true);
 

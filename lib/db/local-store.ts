@@ -1,3 +1,4 @@
+import { demoConfirmationReserved, gmailMessageId, isDemoConfirmation, isFreshDemoConfirmation } from "@/lib/automation/demo-confirmation";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -1368,6 +1369,23 @@ export class LocalSandboxStore implements DataStore {
     });
   }
 
+  async reserveDemoConfirmation(id: string, claimToken: string, recipient: string): Promise<boolean> {
+    return serializeWrite(() => {
+      const db = this.loadState();
+      const event = db.automation_outbox.find(item => item.id === id);
+      const now = Date.now();
+      if (!event || event.claim_token !== claimToken || event.status !== "processing" ||
+          !event.lease_until || Date.parse(event.lease_until) <= now ||
+          !isFreshDemoConfirmation(event, recipient, now)) return false;
+      event.status = "needs_review";
+      event.lease_until = null;
+      event.last_error = demoConfirmationReserved;
+      event.updated_at = new Date(now).toISOString();
+      this.saveState(db);
+      return true;
+    });
+  }
+
   async completeOutboxEvent(input: {
     id: string;
     claimToken: string;
@@ -1378,6 +1396,10 @@ export class LocalSandboxStore implements DataStore {
       const db = this.loadState();
       const evt = db.automation_outbox.find((e) => e.id === input.id);
       if (!evt || evt.claim_token !== input.claimToken) return null;
+      if (input.deliveryStatus === "sent") {
+        if (!isDemoConfirmation(evt) || evt.status !== "needs_review" ||
+            evt.last_error !== demoConfirmationReserved || !gmailMessageId.test(input.providerReference ?? "")) return null;
+      } else if (evt.status !== "processing") return null;
       const now = new Date().toISOString();
 
       evt.status = "completed";
@@ -1404,7 +1426,7 @@ export class LocalSandboxStore implements DataStore {
         entity_id: evt.id,
         action: `${evt.event_type}_completed`,
         status: "success",
-        metadata: { provider_reference: input.providerReference ?? null },
+        metadata: { provider_reference: input.providerReference ?? null, delivery_status: input.deliveryStatus ?? "completed" },
         is_simulated: evt.is_simulated,
         created_at: now,
       });
@@ -1423,7 +1445,7 @@ export class LocalSandboxStore implements DataStore {
     return serializeWrite(() => {
       const db = this.loadState();
       const evt = db.automation_outbox.find((e) => e.id === input.id);
-      if (!evt || evt.claim_token !== input.claimToken) return null;
+      if (!evt || evt.status !== "processing" || evt.claim_token !== input.claimToken) return null;
       const nowMs = Date.now();
       const now = new Date(nowMs).toISOString();
 
@@ -1476,7 +1498,7 @@ export class LocalSandboxStore implements DataStore {
     return serializeWrite(() => {
       const db = this.loadState();
       const evt = db.automation_outbox.find((e) => e.id === id);
-      if (!evt) return null;
+      if (!evt || isDemoConfirmation(evt)) return null;
       if (evt.status === "needs_review" || evt.status === "completed") {
         return null;
       }
@@ -1499,7 +1521,7 @@ export class LocalSandboxStore implements DataStore {
     return serializeWrite(() => {
       const db = this.loadState();
       const evt = db.automation_outbox.find((e) => e.id === id);
-      if (!evt || evt.status !== "needs_review") return null;
+      if (!evt || isDemoConfirmation(evt) || evt.status !== "needs_review") return null;
       const now = new Date().toISOString();
       evt.status = resolution;
       if (providerReference) evt.provider_reference = providerReference;
@@ -1558,6 +1580,7 @@ export class LocalSandboxStore implements DataStore {
         const regs = db.registrations.filter(
           (r) =>
             r.campaign_id === camp.id &&
+            r.demo_session_id == null &&
             r.status !== "cancelled" &&
             r.workshop_communication_permission
         );

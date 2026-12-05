@@ -48,6 +48,7 @@ interface RegistrationSuccessData {
   referralUrl?: string;
   source: string;
   demoIsolated?: boolean;
+  confirmationQueued?: boolean;
 }
 
 const FICTIONAL_FIRST_NAMES = [
@@ -61,6 +62,7 @@ const FICTIONAL_FIRST_NAMES = [
 const FICTIONAL_LAST_NAMES = ["Reddy", "Varma", "Naidu", "Rao", "Sharma"];
 
 export function WorkshopRegistrationForm({
+  canAuthorizeDemoConfirmation,
   campaignId,
   campaignSlug,
   campaignName,
@@ -72,6 +74,7 @@ export function WorkshopRegistrationForm({
   trackingCode,
   utmMetadata,
 }: {
+  canAuthorizeDemoConfirmation: boolean;
   campaignId: string;
   campaignSlug: string;
   campaignName: string;
@@ -109,6 +112,7 @@ export function WorkshopRegistrationForm({
       privacyAcknowledged: false as unknown as true,
       workshopCommunicationPermission: true,
       marketingPermission: false,
+      authorizeDemoConfirmation: false,
       trackingCode,
       utmMetadata,
     },
@@ -215,7 +219,12 @@ export function WorkshopRegistrationForm({
       }
 
       setSuccessData(data.registration);
-      toast.success("Demonstration registration recorded!");
+      toast.success(data.registration.confirmationQueued
+        ? "Demo registration recorded. Confirmation queued for the test inbox."
+        : "Demonstration registration recorded!");
+      if (values.authorizeDemoConfirmation && !data.registration.confirmationQueued) {
+        toast.warning("The test confirmation could not be queued. Use a new fictional registration to try again.");
+      }
     } catch {
       setServerError("Network error while submitting registration.");
     }
@@ -556,6 +565,12 @@ export function WorkshopRegistrationForm({
             </label>
           </div>
 
+          {canAuthorizeDemoConfirmation && (
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" {...register("authorizeDemoConfirmation")} />
+              Send this demo confirmation to the configured test inbox
+            </label>
+          )}
           <Button type="submit" className="w-full" size="lg" disabled={isSubmitting}>
             {isSubmitting ? (
               <>

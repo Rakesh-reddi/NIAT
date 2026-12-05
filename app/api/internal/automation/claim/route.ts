@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { verifyInternalAutomationRequest } from "@/lib/automation/auth";
+import { getConfirmationInbox, isFreshDemoConfirmation } from "@/lib/automation/demo-confirmation";
 import { getDataStore } from "@/lib/db";
 import { resolvePublicAppUrl, validateEnv } from "@/lib/env";
 
@@ -53,6 +54,7 @@ export async function POST(request: NextRequest) {
     const env = validateEnv();
     const deliveryMode = env.emailDeliveryMode;
     const testRecipient = process.env.EMAIL_TEST_RECIPIENT?.trim() || null;
+    const confirmationInbox = getConfirmationInbox();
     const appUrl = resolvePublicAppUrl(request.headers);
 
     const missingSlugs = new Set(events.filter(event =>
@@ -70,7 +72,12 @@ export async function POST(request: NextRequest) {
       return {
         ...event,
         payload: slug ? { ...event.payload, campaign_slug: slug } : event.payload,
-        deliveryConfig: { emailDeliveryMode: deliveryMode, testRecipient, appUrl },
+        deliveryConfig: {
+          emailDeliveryMode: deliveryMode,
+          testRecipient: event.event_type === "registration_confirmation" ? null : testRecipient,
+          allowDemoConfirmation: Boolean(confirmationInbox && isFreshDemoConfirmation(event, confirmationInbox)),
+          appUrl,
+        },
       };
     });
 

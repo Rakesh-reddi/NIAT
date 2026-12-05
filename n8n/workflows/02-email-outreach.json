@@ -148,6 +148,12 @@
     "Create Gmail Outreach Draft": { "main": [[{ "node": "Mark Drafted", "type": "main", "index": 0 }], [{ "node": "Report Needs Review", "type": "main", "index": 0 }]] },
     "Every 60 Minutes": { "main": [[{ "node": "Claim Approved Outreach", "type": "main", "index": 0 }]] }
   },
-  "settings": { "executionOrder": "v1" },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveExecutionProgress": false,
+    "saveManualExecutions": false
+  },
   "pinData": {}
 }
