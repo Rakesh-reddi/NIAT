@@ -17,7 +17,7 @@
 | **Student Referral Loop** | 350 initial × 30% share × 8 reach × 18% conv ≈ 151 | ₹700 | Zero-CAC viral expansion via post-registration `wa.me` share links (`REF-*`) |
 | **Creative Testing & Contingency** | A/B messaging variants | ₹300 + ₹200 | Tests *Project Before Graduation* vs *Placements With Practical AI* |
 
-## Demo Snapshot Baseline (Day 4 of 7)
+## Demo Snapshot Baseline
 - **Simulated Registrations:** 347 / 500 (69.4%) — 207 Campus + 108 Referral + 32 Email
 - **Simulated Expenditure:** ₹1,100 / ₹2,000 (₹900 remaining)
 - **Simulated Blended CPR:** ₹3.17

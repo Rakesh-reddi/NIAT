@@ -41,16 +41,16 @@ Open the Supabase **SQL Editor** and run each migration file in strict numerical
 
 ## 4. Seed the Simulated Assessment Dataset
 
-You have two equivalent ways to load the deterministic demonstration dataset (`AI60-001`, 15 colleges, 20 campus partners, 450 fictional students, 347 baseline registrations, ₹1,100 expenses, 3 experiments):
+For a new demo project, use the checked-in SQL to load the fictional dataset (`AI60-001`, 15 colleges, 20 campus partners, 450 students, 347 baseline registrations, ₹1,100 expenses, and 3 experiments).
 
 ### Option A — SQL Editor (Zero local CLI needed)
 Run the contents of `supabase/seed.sql` directly inside the Supabase **SQL Editor**. It wraps all inserts in `BEGIN; ... COMMIT;` with `ON CONFLICT DO NOTHING;`.
 
-### Option B — TypeScript Seed Script
-With `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`) present in `.env.local`:
+### Option B — TypeScript Seed Script for a disposable environment
+The script regenerates the SQL file and upserts existing fixture IDs. Use it in a separate test project. With the project URL and server key in `.env.local`, run:
 
 ```powershell
-npm run db:seed
+node --env-file=.env.local --import tsx scripts/seed.ts
 ```
 
 To regenerate `supabase/seed.sql` from `lib/seed/demo-dataset.ts` without connecting to Supabase:

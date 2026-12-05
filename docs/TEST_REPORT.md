@@ -1,48 +1,38 @@
-# Test & Verification Report
+# Test and verification report
 
-All checks listed below were executed against the repaired codebase in `C:\Users\Rakesh\.gemini\antigravity\scratch\campus-growth-engine` after final source edits.
+**Application release:** [`7487425`](https://github.com/Rakesh-reddi/NIAT/commit/74874253a46228ca692b90d003aa863e7bc0de8e) · **Environment:** [Vercel production](https://campus-growth-engine-rust.vercel.app/) with Supabase Cloud, sandbox off, public demo enabled, and n8n and email delivery inactive.
 
----
+## Automated results
 
-## 1. Automated Verification Results
+| Suite or gate | Outcome | Command or scope |
+| --- | --- | --- |
+| ESLint, TypeScript, production build | Passed | `npm run lint`, `npm run typecheck`, `npm run build` |
+| Unit and integration | 16 passed | `npm test` |
+| Local Playwright | 4 passed | `npm run test:e2e` against the production build with sandbox fixtures on desktop and mobile Chrome |
+| Full live Playwright | 9 passed, 3 failed, 0 skipped | Deployed Vercel URL, with 12 cases in `tests/live/deployment.spec.ts` |
+| Targeted live reruns | Desktop and planner cases passed. Both staff pages that initially timed out rendered in individual browser retries. | Results remain separate from the full-suite totals. |
 
-| Check | Command | Outcome | Notes |
-| --- | --- | --- | --- |
-| **ESLint** | `npm run lint` | **Passed** (`0` errors, `0` warnings) | Strict Next.js Core Web Vitals + TypeScript rules |
-| **TypeScript** | `npm run typecheck` (`tsc --noEmit`) | **Passed** (`0` errors) | Strict mode across `app/`, `components/`, `features/`, `lib/`, `tests/` |
-| **Vitest Unit & Integration** | `npm test` (`vitest run`) | **Passed** (`2` files, `15/15` tests passed) | `tests/unit/domain-and-security.test.ts` (9 tests) + `tests/integration/api-and-store.test.ts` (6 tests) |
-| **Production Build** | `npm run build` (`next build`) | **Passed** (`0` errors) | Next.js 16.5.0 Turbopack built all static, dynamic, API, and proxy routes |
-| **Playwright E2E** | `npx playwright test --timeout=30000 --reporter=list` | **Passed** (`4/4` tests in `14.3s`) | `chromium-desktop` (2/2) + `chromium-mobile` Pixel 7 (2/2) |
+The live run recorded intermittent stylesheet and script request failures on the 1920 × 1080 check, a planner confirmation timeout, and staff navigation timeouts on **Students** and **Colleges**. The desktop and planner test cases passed on isolated reruns. The two staff pages returned HTTP 200 and rendered their headings in targeted browser retries. An additional authenticated Students document request still timed out. A single clean end-to-end production run remains unverified.
 
----
+## Verified workflows
 
-## 2. Coverage Breakdown
+- **Reviewer and persistence:** The production journey reached **347 → 348 → 349** with campus and peer referral attribution. Duplicate registration was rejected. Reload preserved the reviewer count, and another browser session stayed at **347**.
+- **Demo boundaries:** The original draft returned HTTP 404 anonymously. The public campaign API returned only public settings fields. Simulated outreach accepted an eligible fictional student in their own session and processed zero records from the second session.
+- **Reset:** Tested with a fresh isolated session after confirming no child records existed. It cleared the planner override and left the shared 347-registration baseline intact.
+- **Staff access:** Verified admin sign-in, session persistence, logout, and anonymous access denial. All 19 staff routes rendered across the full run and targeted retries. Non-admin role behavior was covered locally. Live role coverage beyond admin remains pending.
+- **UI and runtime:** Public views were exercised at 375 × 812, 390 × 844, 768 × 1024, 1366 × 768, and 1920 × 1080. After release, the dashboard fit the two phone widths, the demo heading and planner labels were accessible, and a browser saved and displayed **19** communities after reload.
+- **Security:** Anonymous RLS checks denied private data or returned no rows. The configured server key was absent from the sampled HTML and all 18 sampled browser scripts. Production URLs used the live HTTPS origin.
 
-### Unit Tests (`tests/unit/domain-and-security.test.ts` — 9 tests)
-- Exact seeded analytics calculations (`347` registrations: `207` campus, `108` referral, `32` email; `₹1,100` expenditure; `₹3.17` blended CPR).
-- Growth Planner projection accuracy (`calculateGrowthProjection`, conservative / baseline / optimistic scenario bounds).
-- Strict validation blocking non-final-year applicants (`graduation_year` / `academic_year`), blank names, and missing privacy consent.
-- Roll-number CSV parser & permission/eligibility matching (`eligibleForApproval`, `duplicate`, `withoutPermission`, `ineligible`, `unmatched`).
-- Environment validation (`SUPABASE_SECRET_KEY`, legacy `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `EMAIL_DELIVERY_MODE` default `disabled`, `VERCEL=1` rejecting `LOCAL_SANDBOX_MODE=true`, `resolvePublicAppUrl` HTTPS resolution).
-- Constant-time `x-cge-internal-secret` signature verification (`verifyInternalAutomationRequest`).
-- CSV formula injection neutralization (`=`, `+`, `-`, `@` prefix escaping) and XSS HTML template escaping.
-- AI Growth Analyst PII stripping (`@example.com`, roll numbers omitted from payload) and deterministic rule-based budget constraints.
+## Performance samples
 
-### Integration Tests (`tests/integration/api-and-store.test.ts` — 6 tests)
-- Student registration via `POST /api/public/register` with `CAMP-7KD29` attribution while n8n is unreachable (`n8nNotified: false`, outbox queued cleanly), peer `REF-*` referral attribution across session cookies, and fallback to `direct` on invalid tracking code.
-- Closed/paused campaign blocking, duplicate email blocking (`409`), concurrent duplicate rejection, and self-referral prevention.
-- Automation outbox lease claiming, uncertain failure isolation (`needs_review`), retry refusal until reconciled, and manual resolution.
-- Unauthorized API blocking (`401`) and Campus Ambassador RBAC isolation (`403` on `/api/admin/students`, zero student PII in `/api/ambassador/summary`).
-- Explicit negative expense ledger reversals vs. rejecting direct negative expense inserts.
-- Concurrent `/demo` reviewer session isolation (`347 -> 348 -> 349` inside `sessionA` while `sessionB` and baseline stay `347`), `claimOutboxEvents` excluding `demo_session_id` events, simulated outreach outbox creation, and `resetDemoSession` restoring `347`.
+| Measurement | Earlier QA | Release sample median |
+| --- | --- | --- |
+| Homepage LCP | 1.15 s | 0.12 s |
+| Public demo LCP | 2.24 s | 1.64 s |
+| Workshop LCP | 1.31 s | 0.82 s |
+| Dashboard DOM ready | 2.72 s | 3.58 s |
+| Demo-state API | 3.59 s | 2.56 s |
 
-### End-to-End Browser Tests (`tests/e2e/campus-growth.spec.ts` — 4 runs across Desktop & Mobile)
-- Public workshop registration (`/workshops/ai-project-60?code=CAMP-7KD29`), personal `REF-*` creation, encoded `wa.me` share URL, peer signup referral credit, duplicate registration blocking banner, Admin quick sign-in in sandbox test harness, `/dashboard`, and `/outreach` CSV matcher.
-- Public homepage (`/`) -> **Explore Live Demo** (`/demo`, baseline `347`) -> **Test Registration** -> isolated counter update (`348`) -> **Test Referral Signup** -> isolated counter update (`349`) -> **Outreach CSV** validation & **Simulate Approved Outbox** -> unauthenticated `/dashboard` redirect to `/login`.
+These were small Chrome samples. The release measurements included warm navigations and should be treated as observations. The demo-state API ranged from 2.28 s to 3.21 s. The dashboard shell now reads campaign metadata through the campaign list, and session creation avoids a redundant full snapshot. Dashboard performance remained variable. Field Web Vitals, production server logs, and database query plans were outside the verified coverage.
 
----
-
-## 3. Environment Scope Note
-
-- Playwright E2E and API integration tests executed against the local production Next.js server (`127.0.0.1:3100`) and in-memory / local store harness (`LOCAL_SANDBOX_MODE=true` locally in test runner only) because live Supabase and Vercel credentials are not yet configured in `.env.local` on this machine.
-- Live Cloud Supabase PostgreSQL RPC execution, RLS policies, and Vercel HTTPS routing must be verified once Supabase project credentials and Vercel environment variables are supplied using [docs/SUPABASE_SETUP.md](./SUPABASE_SETUP.md) and [docs/DEPLOYMENT_GUIDE.md](./DEPLOYMENT_GUIDE.md).
+**Assessment readiness: 91/100.** The main reviewer flow and privacy regressions were verified in production. Intermittent asset and staff-navigation timeouts remain the reliability constraint.

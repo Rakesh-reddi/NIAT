@@ -1,6 +1,6 @@
 # Vercel & Cloud Production Deployment Guide
 
-Follow this sequence to deploy **Campus Growth Engine** to a publicly accessible HTTPS URL that remains live independently of any developer laptop.
+The assessment runs at [campus-growth-engine-rust.vercel.app](https://campus-growth-engine-rust.vercel.app/) and deploys from the public repository's `main` branch. This guide covers redeployments and additional environments.
 
 ---
 
@@ -15,6 +15,7 @@ npm run lint
 npm run typecheck
 npm test
 npm run build
+npm run test:e2e
 ```
 
 4. Review the staged changes and scan Git history for secrets and real student data. Push to `main` on the existing public GitHub repository using an account with write access:
@@ -44,7 +45,7 @@ git push origin main
 | `N8N_INTERNAL_SECRET` | Random 32+ character token shared with n8n | Optional |
 | `N8N_WEBHOOK_URL` | Hosted n8n Cloud Webhook URL | Optional |
 | `GEMINI_API_KEY` | Google AI Studio key (optional; falls back to rule-based engine) | Optional |
-| `EMAIL_TEST_RECIPIENT` | Authorized test inbox (only used if `EMAIL_DELIVERY_MODE=test_inbox`) | Optional |
+| `EMAIL_TEST_RECIPIENT` | Authorized draft recipient for intentionally configured n8n test workflows | Optional |
 
 > **Domain Resolution Note:** Even before setting `NEXT_PUBLIC_APP_URL`, `resolvePublicAppUrl(headers)` in `lib/env.ts` resolves the active `x-forwarded-host`, `host`, `VERCEL_PROJECT_PRODUCTION_URL`, or `VERCEL_URL` and never falls back to `localhost` on Vercel. Setting `NEXT_PUBLIC_APP_URL` after the first deploy guarantees consistent canonical referral URLs in every server action, background job, and exported template.
 
@@ -67,6 +68,6 @@ Run these checks against your live HTTPS domain:
 2. Open `/` -> verify assessment disclaimer, campaign overview, and CTA buttons load quickly.
 3. Open `/demo` -> confirm baseline shows `347` unique registrations (`Baseline 347 Protected · Session +0`).
 4. Register a fictional student on `/workshops/ai-project-60?code=CAMP-7KD29` -> confirm referral link uses `https://your-project.vercel.app/...`, copy it, register a peer student via `?code=REF-...`, then return to `/demo` to confirm isolated count increased to `349`.
-5. Open a separate Incognito window at `/demo` -> verify the other browser session still sees `347` (`Baseline 347 Protected · Session +0`).
+5. Open `/demo` in a separate browser profile -> verify the other session still sees `347` (`Baseline 347 Protected · Session +0`).
 6. Attempt to visit `/dashboard` unauthenticated -> confirm automatic redirect to `/login`.
 7. Sign in at `/login` using the admin user created via `scripts/create-admin.ts` -> verify `/dashboard` and `/integrations` -> click **Verify Live Connections** -> PostgreSQL shows `Connected and verified`.
