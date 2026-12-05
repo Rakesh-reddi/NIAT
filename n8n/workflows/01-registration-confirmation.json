@@ -60,7 +60,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const items = $input.first().json.events || [];\nreturn items.map(ev => {\n  const appUrl = ev.deliveryConfig?.appUrl || $vars.CGE_APP_URL;\n  const mode = ev.deliveryConfig?.emailDeliveryMode || 'disabled';\n  const refUrl = `${appUrl}/workshops/${ev.payload.campaign_slug}?code=${ev.payload.referral_code}`;\n  const waUrl = `https://wa.me/?text=${encodeURIComponent('Join me for ' + ev.payload.campaign_name + ': ' + refUrl)}`;\n  const recipient = String((mode === 'test_inbox' ? ev.deliveryConfig?.testRecipient : mode === 'draft' ? ev.payload.email : '') || '').trim();\n  const skipEmail = !/^[^\\s@,;<>]+@[^\\s@,;<>]+\\.[^\\s@,;<>]+$/.test(recipient);\n  return {\n    pairedItem: { item: 0 },\n    json: {\n      outboxId: ev.id,\n      claimToken: ev.claim_token,\n      deliveryMode: mode,\n      skipEmail,\n      recipient,\n      subject: `Confirmed: ${ev.payload.campaign_name}`,\n      htmlBody: `<p>Hi ${ev.payload.student_name},</p><p>You are registered for <strong>${ev.payload.campaign_name}</strong>.</p><p>Invite classmates using your personal referral link:<br/><a href=\"${refUrl}\">${refUrl}</a></p><p><a href=\"${waUrl}\">Share on WhatsApp</a></p>`\n    }\n  };\n});"
+        "jsCode": "const items = $input.first().json.events || [];\nreturn items.map(ev => {\n  const appUrl = ev.deliveryConfig?.appUrl || $vars.CGE_APP_URL;\n  const mode = ev.deliveryConfig?.emailDeliveryMode || 'disabled';\n  const slug = typeof ev.payload.campaign_slug === 'string' ? ev.payload.campaign_slug.trim() : '';\n  const code = typeof ev.payload.referral_code === 'string' ? ev.payload.referral_code.trim() : '';\n  const hasReferral = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) && slug !== 'undefined' && slug !== 'null' && code;\n  const refUrl = hasReferral ? `${appUrl}/workshops/${encodeURIComponent(slug)}?code=${encodeURIComponent(code)}` : '';\n  const waUrl = refUrl ? `https://wa.me/?text=${encodeURIComponent('Join me for ' + ev.payload.campaign_name + ': ' + refUrl)}` : '';\n  const referralHtml = refUrl ? `<p>Invite classmates using your personal referral link:<br/><a href=\"${refUrl}\">${refUrl}</a></p><p><a href=\"${waUrl}\">Share on WhatsApp</a></p>` : \"\";\n  const recipient = String((mode === 'test_inbox' ? ev.deliveryConfig?.testRecipient : mode === 'draft' ? ev.payload.email : '') || '').trim();\n  const skipEmail = !/^[^\\s@,;<>]+@[^\\s@,;<>]+\\.[^\\s@,;<>]+$/.test(recipient);\n  return {\n    pairedItem: { item: 0 },\n    json: {\n      outboxId: ev.id,\n      claimToken: ev.claim_token,\n      deliveryMode: mode,\n      skipEmail,\n      recipient,\n      subject: `Confirmed: ${ev.payload.campaign_name}`,\n      htmlBody: `<p>Hi ${ev.payload.student_name},</p><p>You are registered for <strong>${ev.payload.campaign_name}</strong>.</p>${referralHtml}`\n    }\n  };\n});"
       },
       "id": "cge01-prepare",
       "name": "Prepare Email Content",
@@ -160,9 +160,42 @@
           "name": "Campus Growth Engine API"
         }
       }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "cge-registration-confirmation-probe",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "responseData": "firstEntryJson",
+        "options": {}
+      },
+      "id": "cge01-probe-webhook",
+      "name": "Automation Center Probe",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 660],
+      "webhookId": "3046504a-9063-4953-9975-a436cdaa9d9f",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Campus Growth Engine API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const id = $input.first().json.body?.probeId;\nconst probeId = typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id) ? id : '';\nreturn [{ json: { workflowCode: 'CGE-01', probeId, executionId: String($execution.id ?? '') } }];"
+      },
+      "id": "cge01-probe-receipt",
+      "name": "Return Probe Receipt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [420, 660]
     }
   ],
   "connections": {
+    "Automation Center Probe": { "main": [[{ "node": "Return Probe Receipt", "type": "main", "index": 0 }]] },
     "Optional Instant Webhook": { "main": [[{ "node": "Claim Registration Events", "type": "main", "index": 0 }]] },
     "Claim Registration Events": { "main": [[{ "node": "Prepare Email Content", "type": "main", "index": 0 }]] },
     "Prepare Email Content": { "main": [[{ "node": "Check If Delivery Disabled", "type": "main", "index": 0 }]] },

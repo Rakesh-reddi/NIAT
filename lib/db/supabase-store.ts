@@ -1067,7 +1067,7 @@ export class SupabaseStore implements DataStore {
       await this.db
         .from("outreach_queue")
         .update({
-          status: input.deliveryStatus === "sent" ? "sent" : "drafted",
+          status: input.deliveryStatus === "sent" ? "sent" : input.deliveryStatus === "completed" ? "skipped" : "drafted",
           provider_reference: input.providerReference ?? null,
         })
         .eq("id", evt.entity_id);
@@ -1260,6 +1260,16 @@ export class SupabaseStore implements DataStore {
       }
     }
     return created;
+  }
+
+  async listAutomationActivity(): Promise<ActivityLog[]> {
+    const { data, error } = await this.db.from("activity_logs").select("*")
+      .in("entity_type", ["automation_outbox", "n8n_integration"])
+      .is("demo_session_id", null)
+      .order("created_at", { ascending: false })
+      .limit(250);
+    if (error) throw new Error("Failed to read automation activity.");
+    return (data ?? []) as ActivityLog[];
   }
 
   async logActivity(

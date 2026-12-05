@@ -297,6 +297,7 @@ export interface DataStore {
     providerReference?: string | null
   ): Promise<AutomationOutboxEvent | null>;
   generateWorkshopReminders(campaignId?: string): Promise<number>;
+  listAutomationActivity(): Promise<ActivityLog[]>;
   logActivity(
     input: Omit<ActivityLog, "id" | "created_at">
   ): Promise<ActivityLog>;

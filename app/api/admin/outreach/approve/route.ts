@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { notifyN8nWebhookNonBlocking } from "@/lib/automation/n8n-trigger";
 import { requireActor } from "@/lib/auth/session";
 import { getDataStore } from "@/lib/db";
 
@@ -31,15 +30,6 @@ export async function POST(request: NextRequest) {
       auth.actor.profileId,
       parsed.data.templateId ?? null
     );
-
-    if (result.outboxCreated > 0) {
-      const snapshot = await store.getCampaignSnapshot();
-      await notifyN8nWebhookNonBlocking({
-        eventType: "email_outreach",
-        outboxId: snapshot.outbox[0]?.id ?? "batch",
-        campaignId: snapshot.campaign?.id ?? "",
-      });
-    }
 
     return NextResponse.json({ ok: true, ...result });
   } catch (err) {

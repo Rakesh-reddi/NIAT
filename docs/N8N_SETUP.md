@@ -19,7 +19,7 @@ In each workflow editor, import its updated JSON from [`n8n/workflows`](../n8n/w
 
 | Workflow | Select manually after import |
 | --- | --- |
-| **CGE-01 Registration Confirmation** | **Campus Growth Engine API** on Claim Registration Events, Report Completion, Flag Needs Review, and Optional Instant Webhook. Select a **Gmail OAuth2** credential on Create Gmail Draft. |
+| **CGE-01 Registration Confirmation** | **Campus Growth Engine API** on Claim Registration Events, Report Completion, Flag Needs Review, Optional Instant Webhook, and Automation Center Probe. Select a **Gmail OAuth2** credential on Create Gmail Draft. |
 | **CGE-02 Authorized Email Outreach** | **Campus Growth Engine API** on Claim Approved Outreach, Mark Drafted, and Report Needs Review. Select **Gmail OAuth2** on Create Gmail Outreach Draft. |
 | **CGE-03 Campus Partner Onboarding** | **Campus Growth Engine API** on Claim Partner Onboarding, Mark Complete, and Mark Needs Review. Select **Gmail OAuth2** on Draft Partner Onboarding Email. |
 | **CGE-04 Workshop Reminders** | **Campus Growth Engine API** on Enqueue 24h & 1h Reminders, Claim Reminder Events, Complete Reminder, and Flag Reminder Error. Select **Gmail OAuth2** on Create Reminder Draft. |
@@ -27,7 +27,7 @@ In each workflow editor, import its updated JSON from [`n8n/workflows`](../n8n/w
 | **CGE-06 Error Handler** | No credential. In **Settings → Error Workflow** on **CGE-01** and **CGE-02**, select this imported instance by name. The workspace assigns its own workflow ID. |
 | **CGE-07 Optional Google Sheets Sync** | **Campus Growth Engine API** on Fetch Aggregate Metrics. Select **Google Sheets OAuth2** on Sync Partner Performance Sheet. |
 
-Internal HTTP nodes are preset to **Generic Credential Type → Header Auth**. CGE-01's inbound **Optional Instant Webhook** is preset to **Header Auth**. The exports reference the credential name and leave its workspace ID unset, so confirm each selection in your editor. Gmail nodes use **Draft → Create**. Connect Gmail or Google Sheets only if you plan to use those nodes later.
+Internal HTTP nodes are preset to **Generic Credential Type → Header Auth**. Both inbound CGE-01 webhooks use **Header Auth**. The exports reference the credential name and leave its workspace ID unset, so confirm each selection in your editor. Gmail nodes use **Draft → Create**. Connect Gmail or Google Sheets only if you plan to use those nodes later.
 
 ## 3. Vercel settings and delivery behavior
 
@@ -36,11 +36,13 @@ Internal HTTP nodes are preset to **Generic Credential Type → Header Auth**. C
 | `N8N_INTERNAL_SECRET` | Existing server-only value shared with the Header Auth credential |
 | `EMAIL_DELIVERY_MODE` | `disabled` |
 | `EMAIL_TEST_RECIPIENT` | Approved mailbox, used only when test-inbox draft routing is intentionally enabled |
-| `N8N_WEBHOOK_URL` | Leave unset for scheduled polling or while the workflows are inactive |
+| `N8N_WEBHOOK_URL` | Use the published CGE-01 production URL ending in `/webhook/cge-registration-confirmation` for immediate registration processing and the Automation Center probe |
 
 CGE-01 through CGE-04 use the delivery mode returned with the claimed event. CGE-05 reads the mode from the application's public `GET /api/health`. All five draft paths skip Gmail in `disabled` mode or when the relevant recipient is missing or invalid. In `test_inbox`, the only allowed recipient is the configured test inbox. In `draft` mode, the intended recipient is used. The outbox workflows acknowledge skipped jobs as completed, with the existing delivery-disabled marker. CGE-06 and CGE-07 have no email action. Supabase excludes isolated reviewer jobs from the live outbox claim RPC.
 
-The optional inbound webhook on **CGE-01** remains `POST` at `cge-registration-confirmation`. Vercel sends the header already supported by the app. If webhook use is approved later, copy the production URL from the published node into `N8N_WEBHOOK_URL`. This adds executions beyond the schedule. CGE-01's export disables saved execution payloads because an incoming request includes an authentication header.
+CGE-01 retains its existing `POST /webhook/cge-registration-confirmation` worker and 30-minute schedule. The Automation Center derives `POST /webhook/cge-registration-confirmation-probe` for testing. Keep `N8N_WEBHOOK_URL` pointed at the worker webhook. Both use the shared Header Auth credential. The export disables saved success, error, manual, and progress execution payloads to keep the authentication header and student payloads out of execution history.
+
+For an existing workspace, edit **CGE-01** in place. Copy the **Prepare Email Content** JavaScript from [its export](../n8n/workflows/01-registration-confirmation.json). Add only **Automation Center Probe** and **Return Probe Receipt**, with the Webhook connected directly to the Code node. Set the method to **POST**, path to `cge-registration-confirmation-probe`, authentication to **Header Auth → Campus Growth Engine API**, and response to **When Last Node Finishes → First Entry JSON**. Copy the receipt node JavaScript from the export. Publish CGE-01. Leave CGE-02 through CGE-07 unpublished. Updating the existing workflow preserves its worker, schedule, credentials, and settings.
 
 ## 4. Trial execution budget
 
@@ -57,8 +59,18 @@ The optional inbound webhook on **CGE-01** remains `POST` at `cge-registration-c
 
 Continuous scheduling costs approximately **290 runs over two days** or **435 over three days**, leaving about **565** of the 1,000 trial executions at the three-day mark before any existing usage or extra runs. Manual runs, webhook calls, and error-handler runs also consume capacity. Check the workspace's remaining allowance and keep duplicate imports unpublished. This budget is for the assessment period. The same schedules running for the entire trial can exceed the allowance. [n8n Cloud trial limits](https://n8n.io/pricing/)
 
-## 5. Verify the setup without running production workflows
+## 5. Verify the production integration
 
-Check that each credential selection is saved and all seven workflows remain unpublished. If you need an authenticated connection check, use a temporary manual HTTP Request with **Campus Growth Engine API** on the read-only `GET /api/internal/automation/report`. A successful response contains aggregate metrics. The same endpoint returns HTTP 401 without authentication when the app has its internal secret configured. Leave claim, reminder, completion, Gmail, and Sheets nodes unexecuted while verifying credentials. Validate the webhook in the editor by confirming **Header Auth**, the credential selection, and the expected path.
+In **Automation Center**, select **Test webhook** for CGE-01. The authenticated probe echoes a unique challenge and an n8n execution ID. It does not claim jobs, draft email, or write to Sheets. The application saves only the outcome and execution ID in its audit log. The Integrations connection check uses the same isolated probe. Both production webhook paths should reject a request without the shared credential.
 
-The repository tests exercise recipient routing, guard branches, schedules, unchanged claim bodies, and workflow references without contacting providers. See [n8n Header Auth](https://docs.n8n.io/integrations/builtin/credentials/httprequest/) and [Webhook authentication](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.webhook/).
+The Automation Center reports configuration, the last authenticated CGE-01 probe, and available outbox acknowledgments separately. A completed simulated job confirms that the worker acknowledged an event. It does not establish that Gmail ran. An unavailable probe can also mean the probe branch is missing. Use the n8n workspace for current publication status and for workflows with no app-side execution receipt.
+
+The workspace publication state was checked during this release. Only CGE-01 was published. The earlier manual test results were reported by the workspace owner:
+
+- **CGE-01 and CGE-02** acknowledged simulated jobs with email delivery disabled.
+- **CGE-03 and CGE-04** ran with no eligible jobs.
+- **CGE-05** generated the aggregate report and skipped Gmail.
+- **CGE-06** was manually tested. It classifies errors in n8n and does not notify anyone or update outbox rows. n8n requires the Error Trigger workflow to be published for automatic production error handling. With CGE-06 unpublished, that handler is inactive. Originating draft workflows still report uncertain draft outcomes to the app for manual review. [n8n Error Trigger documentation](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.errortrigger/)
+- **CGE-07** synced 15 campus partner records to Google Sheets.
+
+The regression tests cover referral generation, legacy claim payloads, probe authentication and receipt validation, independent probe wiring, delivery guards, and workflow references. [n8n Webhook documentation](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.webhook/)

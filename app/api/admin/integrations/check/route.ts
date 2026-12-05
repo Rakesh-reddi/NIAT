@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { notifyN8nWebhookNonBlocking } from "@/lib/automation/n8n-trigger";
+import { probeMessage, probeRegistrationWebhook } from "@/lib/automation/n8n-probe";
 import { requireActor } from "@/lib/auth/session";
 import { getDataStore } from "@/lib/db";
 import { validateEnv } from "@/lib/env";
@@ -21,9 +21,9 @@ export async function POST() {
     databaseStatus =
       env.mode === "supabase" ? "Connected and verified" : "Simulated";
     databaseDetail = `Read ${campaigns.length} campaign(s) successfully.`;
-  } catch (err) {
+  } catch {
     databaseStatus = "Error";
-    databaseDetail = err instanceof Error ? err.message : "Database check failed.";
+    databaseDetail = "Database check failed.";
   }
 
   let n8nStatus:
@@ -34,18 +34,9 @@ export async function POST() {
   let n8nDetail = "Set N8N_INTERNAL_SECRET and N8N_WEBHOOK_URL to connect.";
 
   if (env.integrations.n8nConfigured && env.integrations.n8nWebhookConfigured) {
-    const ping = await notifyN8nWebhookNonBlocking({
-      eventType: "integration_health_check",
-      outboxId: "health-check",
-      campaignId: "health-check",
-    });
-    if (ping.triggered) {
-      n8nStatus = "Connected and verified";
-      n8nDetail = "n8n webhook accepted signed verification ping.";
-    } else {
-      n8nStatus = "Error";
-      n8nDetail = ping.reason ?? "Webhook ping failed.";
-    }
+    const result = await probeRegistrationWebhook();
+    n8nStatus = result.status === "verified" ? "Connected and verified" : "Configured but unverified";
+    n8nDetail = probeMessage[result.status];
   } else if (env.integrations.n8nConfigured) {
     n8nStatus = "Configured but unverified";
     n8nDetail =

@@ -56,7 +56,7 @@ flowchart LR
     App --> DB["Supabase PostgreSQL and RLS"]
     DB --> Session["Protected baseline and session-scoped records"]
     DB --> Outbox["Transactional automation outbox"]
-    Outbox -.-> Worker["Optional n8n worker · inactive"]
+    Outbox -.-> Worker["Optional n8n registration worker"]
     Worker -.-> Gmail["Gmail draft workflows · disabled"]
 ```
 
@@ -102,4 +102,4 @@ npm run build
 npm run test:e2e
 ```
 
-**Optional integrations:** n8n is inactive and email delivery is disabled in the deployed assessment. Reviewer outreach writes simulated outbox events. The supplied workflows support Gmail drafts and aggregate Google Sheets reporting when configured. Registration, referrals, analytics, and the rules-based growth analyst work with n8n and email delivery inactive.
+**Optional integrations.** The assessment workspace publishes only CGE-01, the registration worker. Email delivery is disabled. Reviewer outreach writes isolated simulated outbox events. The Automation Center can verify the CGE-01 webhook without processing jobs and shows outbox outcomes separately. The other workflows remain unpublished. Registration, referrals, analytics, and the rules-based growth analyst work independently of n8n. See [n8n setup and verification](docs/N8N_SETUP.md).

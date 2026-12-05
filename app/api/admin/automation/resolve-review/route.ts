@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { requireActor } from "@/lib/auth/session";
+import { outboxSummary } from "@/lib/automation/evidence";
 import { getDataStore } from "@/lib/db";
 
 const resolveSchema = z.object({
@@ -32,7 +33,7 @@ export async function POST(request: NextRequest) {
         { status: 409 }
       );
     }
-    return NextResponse.json({ ok: true, event });
+    return NextResponse.json({ ok: true, event: outboxSummary(event) });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Resolution failed." },

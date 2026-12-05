@@ -113,7 +113,7 @@ describe("n8n Cloud workflow exports", () => {
 
   it("keeps the optional webhook authenticated and limits the three-day schedule to 435 runs", () => {
     const webhooks = workflows.flatMap(workflow => workflow.nodes.filter(node => node.type.endsWith(".webhook")));
-    expect(webhooks).toHaveLength(1);
+    expect(webhooks).toHaveLength(2);
     expect(webhooks[0].parameters).toMatchObject({
       httpMethod: "POST", path: "cge-registration-confirmation", authentication: "headerAuth",
     });
@@ -128,6 +128,35 @@ describe("n8n Cloud workflow exports", () => {
     ));
     expect(minutes).toEqual([30, 60, 60, 30, 1440]);
     expect(minutes.reduce((total, interval) => total + 4320 / interval, 0)).toBe(435);
+  });
+
+  it("returns an isolated authenticated execution receipt without reaching the worker", () => {
+    const workflow = workflows[0];
+    const probe = workflow.nodes.find(node => node.name === "Automation Center Probe")!;
+    const receipt = workflow.nodes.find(node => node.name === "Return Probe Receipt")!;
+    expect(probe.parameters).toMatchObject({
+      httpMethod: "POST", path: "cge-registration-confirmation-probe",
+      authentication: "headerAuth", responseMode: "lastNode", responseData: "firstEntryJson",
+    });
+    expect(probe.credentials?.httpHeaderAuth).toEqual(credential);
+    expect(workflow.connections[probe.name].main[0].map(edge => edge.node)).toEqual([receipt.name]);
+    expect(workflow.connections[receipt.name]).toBeUndefined();
+    const probeId = "206dbe5d-bc56-4f52-8f08-430635552b96";
+    expect(runCode(receipt, { body: { probeId }, headers: { fixture: "private" } }, {
+      $execution: { id: "123" },
+    })[0].json).toEqual({ workflowCode: "CGE-01", probeId, executionId: "123" });
+  });
+
+  it("omits malformed registration links and encodes valid referral codes", () => {
+    const format = workflows[0].nodes.find(node => node.name === "Prepare Email Content")!;
+    const html = (campaign_slug?: string) => runCode(format, {
+      events: [{ deliveryConfig: { appUrl: "https://example.com" },
+        payload: { campaign_slug, referral_code: "test+&", campaign_name: "Workshop", student_name: "Fixture" } }],
+    })[0].json.htmlBody;
+    for (const slug of [undefined, "", "undefined", "null", "../private"]) {
+      expect(html(slug)).not.toMatch(/\/workshops\/|wa\.me/);
+    }
+    expect(html("fixture-workshop")).toContain("/workshops/fixture-workshop?code=test%2B%26");
   });
 
   it.each([0, 1, 2, 3, 4])("gates Gmail workflow %i, creates drafts only and fails closed in test mode", index => {

@@ -1390,7 +1390,7 @@ export class LocalSandboxStore implements DataStore {
         const outreach = db.outreach_queue.find((o) => o.id === evt.entity_id);
         if (outreach) {
           outreach.status =
-            input.deliveryStatus === "sent" ? "sent" : "drafted";
+            input.deliveryStatus === "sent" ? "sent" : input.deliveryStatus === "completed" ? "skipped" : "drafted";
           outreach.provider_reference = input.providerReference ?? null;
           outreach.updated_at = now;
         }
@@ -1602,6 +1602,11 @@ export class LocalSandboxStore implements DataStore {
       this.saveState(db);
       return created;
     });
+  }
+
+  async listAutomationActivity(): Promise<ActivityLog[]> {
+    return this.loadState().activity_logs.filter(row => row.demo_session_id == null &&
+      (row.entity_type === "automation_outbox" || row.entity_type === "n8n_integration"));
   }
 
   async logActivity(

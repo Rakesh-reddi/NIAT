@@ -55,14 +55,24 @@ export async function POST(request: NextRequest) {
     const testRecipient = process.env.EMAIL_TEST_RECIPIENT?.trim() || null;
     const appUrl = resolvePublicAppUrl(request.headers);
 
-    const enriched = events.map((ev) => ({
-      ...ev,
-      deliveryConfig: {
-        emailDeliveryMode: deliveryMode,
-        testRecipient,
-        appUrl,
-      },
-    }));
+    const missingSlugs = new Set(events.filter(event =>
+      event.event_type === "registration_confirmation" && event.campaign_id &&
+      (typeof event.payload.campaign_slug !== "string" || !event.payload.campaign_slug.trim())
+    ).map(event => event.campaign_id!));
+    const slugs = new Map(await Promise.all([...missingSlugs].map(async id => {
+      const campaign = await store.getCampaignById(id).catch(() => null);
+      return [id, campaign?.slug] as const;
+    })));
+
+    const enriched = events.map(event => {
+      const slug = event.event_type === "registration_confirmation" && event.campaign_id
+        ? slugs.get(event.campaign_id) : undefined;
+      return {
+        ...event,
+        payload: slug ? { ...event.payload, campaign_slug: slug } : event.payload,
+        deliveryConfig: { emailDeliveryMode: deliveryMode, testRecipient, appUrl },
+      };
+    });
 
     return NextResponse.json({ ok: true, count: enriched.length, events: enriched });
   } catch (err) {

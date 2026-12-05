@@ -1,3 +1,6 @@
+import { POST as runAutomationTest } from "@/app/api/admin/automation/test-run/route";
+import { workflowEvidence } from "@/lib/automation/evidence";
+import { POST as claimAutomation } from "@/app/api/internal/automation/claim/route";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { GET as getAmbassadorSummary } from "@/app/api/ambassador/summary/route";
@@ -53,6 +56,7 @@ describe("Integration: Registration, Concurrency, RBAC, Outbox & Expenses", () =
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("keeps draft campaigns private and restricts the reviewer snapshot to the seeded demo", async () => {
@@ -295,6 +299,46 @@ describe("Integration: Registration, Concurrency, RBAC, Outbox & Expenses", () =
     if (!pausedAttempt.ok) {
       expect(pausedAttempt.errorCode).toBe("CAMPAIGN_CLOSED");
     }
+  });
+
+  it("persists verified webhook receipts only for the supported workflow and authorized staff", async () => {
+    const post = (workflowCode: string) => runAutomationTest(new NextRequest(
+      "http://localhost:3000/api/admin/automation/test-run", {
+        method: "POST", body: JSON.stringify({ workflowCode }),
+      }
+    ));
+    expect((await post("CGE-01")).status).toBe(401);
+
+    const admin = LOCAL_SANDBOX_ACCOUNTS.find(account => account.actor.role === "admin")!;
+    mockCookieMap.set(SANDBOX_COOKIE_NAME, signSandboxSessionToken(admin.actor));
+    const fetchMock = vi.fn(async (_url: URL, init: RequestInit) => {
+      const { probeId } = JSON.parse(String(init.body));
+      return Response.json({ workflowCode: "CGE-01", probeId, executionId: "745" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    process.env.N8N_WEBHOOK_URL = "https://workspace.example.com/webhook/cge-registration-confirmation";
+
+    expect((await post("CGE-02")).status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const response = await post("CGE-01");
+    expect(await response.json()).toMatchObject({ ok: true });
+    const evidence = workflowEvidence(await activeStore.listAutomationActivity());
+    expect(evidence.probe).toMatchObject({ status: "verified", metadata: { executionId: "745" } });
+  });
+
+  it("enriches legacy registration claim payloads from their campaign", async () => {
+    const body = JSON.stringify({ eventType: "registration_confirmation", limit: 1 });
+    const request = (authenticated = false) => new NextRequest("http://localhost:3000/api/internal/automation/claim", {
+      method: "POST", body,
+      headers: authenticated ? { "x-cge-internal-secret": process.env.N8N_INTERNAL_SECRET! } : {},
+    });
+    expect((await claimAutomation(request())).status).toBe(401);
+    const response = await claimAutomation(request(true));
+    expect(response.status).toBe(200);
+    const { events } = await response.json();
+    expect(events[0].payload.campaign_slug).toBe("ai-project-60");
+    const snapshot = await activeStore.getCampaignSnapshot();
+    expect(snapshot.outbox.find(item => item.id === events[0].id)?.payload.campaign_slug).toBeUndefined();
   });
 
   it("16 & 24. handles Gmail draft failures, needs_review isolation, and retry rules", async () => {

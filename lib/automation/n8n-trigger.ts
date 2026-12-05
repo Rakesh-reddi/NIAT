@@ -1,5 +1,5 @@
 export async function notifyN8nWebhookNonBlocking(payload: {
-  eventType: string;
+  eventType: "registration_confirmation";
   outboxId: string;
   campaignId: string;
 }): Promise<{ triggered: boolean; reason?: string }> {
@@ -10,6 +10,9 @@ export async function notifyN8nWebhookNonBlocking(payload: {
 
   try {
     const secret = process.env.N8N_INTERNAL_SECRET?.trim() ?? "";
+    if (secret.length < 16 || new URL(webhookUrl).protocol !== "https:") {
+      return { triggered: false, reason: "HTTPS webhook and internal credential required." };
+    }
     const res = await fetch(webhookUrl, {
       method: "POST",
       headers: {
@@ -17,16 +20,17 @@ export async function notifyN8nWebhookNonBlocking(payload: {
         ...(secret ? { "x-cge-internal-secret": secret } : {}),
       },
       body: JSON.stringify(payload),
+      redirect: "error",
       signal: AbortSignal.timeout(2500),
     });
     return {
       triggered: res.ok,
       reason: res.ok ? undefined : `Webhook returned HTTP ${res.status}`,
     };
-  } catch (err) {
+  } catch {
     return {
       triggered: false,
-      reason: err instanceof Error ? err.message : "Webhook unreachable",
+      reason: "Webhook unreachable",
     };
   }
 }

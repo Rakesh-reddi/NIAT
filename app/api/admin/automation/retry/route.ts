@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { requireActor } from "@/lib/auth/session";
+import { outboxSummary } from "@/lib/automation/evidence";
 import { getDataStore } from "@/lib/db";
 
 const retrySchema = z.object({ id: z.string().uuid() });
@@ -24,7 +25,7 @@ export async function POST(request: NextRequest) {
         { status: 409 }
       );
     }
-    return NextResponse.json({ ok: true, event });
+    return NextResponse.json({ ok: true, event: outboxSummary(event) });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Retry failed." },
