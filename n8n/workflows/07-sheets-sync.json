@@ -13,19 +13,22 @@
     {
       "parameters": {
         "method": "GET",
-        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/report",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            { "name": "x-cge-internal-secret", "value": "={{$env.CGE_INTERNAL_SECRET}}" }
-          ]
-        }
+        "url": "={{ String($vars.CGE_APP_URL || '').trim().replace(/\\/+$/, '') + '/api/internal/automation/report' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": { "timeout": 10000 }
       },
       "id": "cge07-fetch",
       "name": "Fetch Aggregate Metrics",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [460, 300]
+      "position": [460, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Campus Growth Engine API"
+        }
+      }
     },
     {
       "parameters": {
@@ -40,11 +43,21 @@
     {
       "parameters": {
         "operation": "appendOrUpdate",
-        "documentId": { "__rl": true, "mode": "id", "value": "={{$env.CGE_GOOGLE_SHEET_ID}}" },
-        "sheetName": { "__rl": true, "mode": "name", "value": "PartnerPerformance" },
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $vars.CGE_GOOGLE_SHEET_ID }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "PartnerPerformance"
+        },
         "columns": {
           "mappingMode": "autoMapInputData",
-          "matchingColumns": ["partnerName"]
+          "matchingColumns": [
+            "partnerName"
+          ]
         }
       },
       "id": "cge07-sheets",

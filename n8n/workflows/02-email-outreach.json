@@ -5,11 +5,11 @@
     {
       "parameters": {
         "rule": {
-          "interval": [{ "field": "minutes", "minutesInterval": 5 }]
+          "interval": [{ "field": "hours", "hoursInterval": 1 }]
         }
       },
       "id": "cge02-schedule",
-      "name": "Every 5 Minutes",
+      "name": "Every 60 Minutes",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
       "position": [180, 300]
@@ -17,29 +17,29 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/claim",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "x-cge-internal-secret",
-              "value": "={{$env.CGE_INTERNAL_SECRET}}"
-            }
-          ]
-        },
+        "url": "={{ String($vars.CGE_APP_URL || '').trim().replace(/\\/+$/, '') + '/api/internal/automation/claim' }}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={\"eventType\":\"email_outreach\",\"limit\":10,\"leaseSeconds\":120}"
+        "jsonBody": "={{ {\"eventType\":\"email_outreach\",\"limit\":10,\"leaseSeconds\":120} }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": { "timeout": 10000 }
       },
       "id": "cge02-claim",
       "name": "Claim Approved Outreach",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [420, 300]
+      "position": [420, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Campus Growth Engine API"
+        }
+      }
     },
     {
       "parameters": {
-        "jsCode": "const events = $input.first().json.events || [];\nreturn events.map(ev => {\n  const appUrl = ev.deliveryConfig?.appUrl || $env.CGE_APP_URL;\n  const mode = ev.deliveryConfig?.emailDeliveryMode || 'disabled';\n  const regLink = `${appUrl}/workshops/${ev.payload.campaign_slug}?code=EMAIL001`;\n  const rawBody = ev.payload.template_body || 'Hi {{student_name}}, register for {{campaign_name}}: {{registration_link}}';\n  const renderedBody = rawBody\n    .replace(/\\{\\{\\s*student_name\\s*\\}\\}/g, ev.payload.student_name || '')\n    .replace(/\\{\\{\\s*college_name\\s*\\}\\}/g, ev.payload.college_name || '')\n    .replace(/\\{\\{\\s*campaign_name\\s*\\}\\}/g, ev.payload.campaign_name || '')\n    .replace(/\\{\\{\\s*registration_link\\s*\\}\\}/g, regLink);\n  const recipient = mode === 'test_inbox' && ev.deliveryConfig?.testRecipient\n    ? ev.deliveryConfig.testRecipient\n    : ev.payload.email;\n  return {\n    json: {\n      outboxId: ev.id,\n      claimToken: ev.claim_token,\n      skipEmail: mode === 'disabled',\n      recipient,\n      subject: ev.payload.template_subject || ev.payload.campaign_name,\n      message: renderedBody\n    }\n  };\n});"
+        "jsCode": "const events = $input.first().json.events || [];\nreturn events.map(ev => {\n  const appUrl = ev.deliveryConfig?.appUrl || $vars.CGE_APP_URL;\n  const mode = ev.deliveryConfig?.emailDeliveryMode || 'disabled';\n  const regLink = `${appUrl}/workshops/${ev.payload.campaign_slug}?code=EMAIL001`;\n  const rawBody = ev.payload.template_body || 'Hi {{student_name}}, register for {{campaign_name}}: {{registration_link}}';\n  const renderedBody = rawBody\n    .replace(/\\{\\{\\s*student_name\\s*\\}\\}/g, ev.payload.student_name || '')\n    .replace(/\\{\\{\\s*college_name\\s*\\}\\}/g, ev.payload.college_name || '')\n    .replace(/\\{\\{\\s*campaign_name\\s*\\}\\}/g, ev.payload.campaign_name || '')\n    .replace(/\\{\\{\\s*registration_link\\s*\\}\\}/g, regLink);\n  const recipient = String((mode === 'test_inbox' ? ev.deliveryConfig?.testRecipient : mode === 'draft' ? ev.payload.email : '') || '').trim();\n  const skipEmail = !/^[^\\s@,;<>]+@[^\\s@,;<>]+\\.[^\\s@,;<>]+$/.test(recipient);\n  return {\n    pairedItem: { item: 0 },\n    json: {\n      outboxId: ev.id,\n      claimToken: ev.claim_token,\n      skipEmail,\n      recipient,\n      subject: ev.payload.template_subject || ev.payload.campaign_name,\n      message: renderedBody\n    }\n  };\n});"
       },
       "id": "cge02-render",
       "name": "Render Safe Template",
@@ -50,18 +50,32 @@
     {
       "parameters": {
         "conditions": {
-          "boolean": [
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
             {
-              "value1": "={{$json.skipEmail}}",
-              "value2": true
+              "id": "skip-unless-draft-allowed",
+              "leftValue": "={{ $json.skipEmail }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
             }
-          ]
-        }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
       },
       "id": "cge02-check-disabled",
       "name": "Check If Delivery Disabled",
       "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
+      "typeVersion": 2.2,
       "position": [880, 300]
     },
     {
@@ -71,9 +85,7 @@
         "subject": "={{$json.subject}}",
         "emailType": "text",
         "message": "={{$json.message}}",
-        "options": {
-          "sendTo": "={{$json.recipient}}"
-        }
+        "options": { "sendTo": "={{$json.recipient}}" }
       },
       "id": "cge02-gmail-draft",
       "name": "Create Gmail Outreach Draft",
@@ -85,67 +97,57 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/complete",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "x-cge-internal-secret",
-              "value": "={{$env.CGE_INTERNAL_SECRET}}"
-            }
-          ]
-        },
+        "url": "={{ String($vars.CGE_APP_URL || '').trim().replace(/\\/+$/, '') + '/api/internal/automation/complete' }}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ id: $('Render Safe Template').item.json.outboxId, claimToken: $('Render Safe Template').item.json.claimToken, providerReference: $json.id || 'delivery-disabled-acknowledged', deliveryStatus: $('Render Safe Template').item.json.skipEmail ? 'completed' : 'drafted' }) }}"
+        "jsonBody": "={{ JSON.stringify({ id: $('Render Safe Template').item.json.outboxId, claimToken: $('Render Safe Template').item.json.claimToken, providerReference: $json.id || 'delivery-disabled-acknowledged', deliveryStatus: $('Render Safe Template').item.json.skipEmail ? 'completed' : 'drafted' }) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": { "timeout": 10000 }
       },
       "id": "cge02-complete",
       "name": "Mark Drafted",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1380, 260]
+      "position": [1380, 260],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Campus Growth Engine API"
+        }
+      }
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/fail",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "x-cge-internal-secret",
-              "value": "={{$env.CGE_INTERNAL_SECRET}}"
-            }
-          ]
-        },
+        "url": "={{ String($vars.CGE_APP_URL || '').trim().replace(/\\/+$/, '') + '/api/internal/automation/fail' }}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ id: $('Render Safe Template').item.json.outboxId, claimToken: $('Render Safe Template').item.json.claimToken, error: $json.error?.message || 'Gmail outreach draft failed', needsReview: true }) }}"
+        "jsonBody": "={{ JSON.stringify({ id: $('Render Safe Template').item.json.outboxId, claimToken: $('Render Safe Template').item.json.claimToken, error: $json.error?.message || 'Gmail outreach draft failed', needsReview: true }) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": { "timeout": 10000 }
       },
       "id": "cge02-fail",
       "name": "Report Needs Review",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1380, 440]
+      "position": [1380, 440],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Campus Growth Engine API"
+        }
+      }
     }
   ],
   "connections": {
-    "Every 5 Minutes": { "main": [[{ "node": "Claim Approved Outreach", "type": "main", "index": 0 }]] },
     "Claim Approved Outreach": { "main": [[{ "node": "Render Safe Template", "type": "main", "index": 0 }]] },
     "Render Safe Template": { "main": [[{ "node": "Check If Delivery Disabled", "type": "main", "index": 0 }]] },
-    "Check If Delivery Disabled": {
-      "main": [
-        [{ "node": "Mark Drafted", "type": "main", "index": 0 }],
-        [{ "node": "Create Gmail Outreach Draft", "type": "main", "index": 0 }]
-      ]
-    },
-    "Create Gmail Outreach Draft": {
-      "main": [
-        [{ "node": "Mark Drafted", "type": "main", "index": 0 }],
-        [{ "node": "Report Needs Review", "type": "main", "index": 0 }]
-      ]
-    }
+    "Check If Delivery Disabled": { "main": [[{ "node": "Mark Drafted", "type": "main", "index": 0 }], [{ "node": "Create Gmail Outreach Draft", "type": "main", "index": 0 }]] },
+    "Create Gmail Outreach Draft": { "main": [[{ "node": "Mark Drafted", "type": "main", "index": 0 }], [{ "node": "Report Needs Review", "type": "main", "index": 0 }]] },
+    "Every 60 Minutes": { "main": [[{ "node": "Claim Approved Outreach", "type": "main", "index": 0 }]] }
   },
-  "settings": { "executionOrder": "v1", "errorWorkflow": "CGE-06 Error Handler" },
+  "settings": { "executionOrder": "v1" },
   "pinData": {}
 }

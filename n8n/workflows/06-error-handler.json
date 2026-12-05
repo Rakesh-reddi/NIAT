@@ -12,7 +12,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const err = $input.first().json;\nconst message = String(err.execution?.error?.message || 'Unknown n8n workflow error').slice(0, 500);\nreturn [{ json: { workflowName: err.workflow?.name || 'unknown', executionId: err.execution?.id || '', sanitizedError: message, outboxId: err.execution?.lastNodeExecuted || null } }];"
+        "jsCode": "const event = $input.first().json;\nconst errorTypes = ['NodeApiError', 'NodeOperationError', 'WorkflowOperationError', 'TimeoutError'];\nconst errorName = event.execution?.error?.name;\nreturn [{ json: {\n  workflowName: event.workflow?.name || 'unknown',\n  executionId: event.execution?.id || '',\n  sanitizedError: errorTypes.includes(errorName) ? errorName : 'Workflow execution failed',\n  outboxId: event.execution?.lastNodeExecuted || null,\n} }];"
       },
       "id": "cge06-sanitize",
       "name": "Sanitize Error Details",

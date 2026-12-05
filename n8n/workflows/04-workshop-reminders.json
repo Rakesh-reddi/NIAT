@@ -4,7 +4,9 @@
   "nodes": [
     {
       "parameters": {
-        "rule": { "interval": [{ "field": "minutes", "minutesInterval": 30 }] }
+        "rule": {
+          "interval": [{ "field": "minutes", "minutesInterval": 30 }]
+        }
       },
       "id": "cge04-schedule",
       "name": "Every 30 Minutes",
@@ -15,49 +17,86 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/reminders",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            { "name": "x-cge-internal-secret", "value": "={{$env.CGE_INTERNAL_SECRET}}" }
-          ]
-        }
+        "url": "={{ String($vars.CGE_APP_URL || '').trim().replace(/\\/+$/, '') + '/api/internal/automation/reminders' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": { "timeout": 10000 }
       },
       "id": "cge04-generate",
       "name": "Enqueue 24h & 1h Reminders",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [440, 300]
+      "position": [440, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Campus Growth Engine API"
+        }
+      }
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/claim",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            { "name": "x-cge-internal-secret", "value": "={{$env.CGE_INTERNAL_SECRET}}" }
-          ]
-        },
+        "url": "={{ String($vars.CGE_APP_URL || '').trim().replace(/\\/+$/, '') + '/api/internal/automation/claim' }}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={\"eventType\":\"workshop_reminder\",\"limit\":25,\"leaseSeconds\":120}"
+        "jsonBody": "={{ {\"eventType\":\"workshop_reminder\",\"limit\":25,\"leaseSeconds\":120} }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": { "timeout": 10000 }
       },
       "id": "cge04-claim",
       "name": "Claim Reminder Events",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [680, 300]
+      "position": [680, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Campus Growth Engine API"
+        }
+      }
     },
     {
       "parameters": {
-        "jsCode": "const events = $input.first().json.events || [];\nreturn events.map(ev => ({\n  json: {\n    outboxId: ev.id,\n    claimToken: ev.claim_token,\n    recipient: ev.deliveryConfig?.testRecipient || ev.payload.email,\n    subject: `[${ev.payload.window} Reminder] ${ev.payload.campaign_name}`,\n    message: `Hi ${ev.payload.student_name},\\n\\nReminder (${ev.payload.window} prior): ${ev.payload.campaign_name} begins at ${ev.payload.workshop_at}.\\nJoin link: ${ev.payload.workshop_url || 'Check campaign updates'}`\n  }\n}));"
+        "jsCode": "const events = $input.first().json.events || [];\nreturn events.map(ev => {\n  const mode = ev.deliveryConfig?.emailDeliveryMode || 'disabled';\n  const recipient = String((mode === 'test_inbox' ? ev.deliveryConfig?.testRecipient : mode === 'draft' ? ev.payload.email : '') || '').trim();\n  const skipEmail = !/^[^\\s@,;<>]+@[^\\s@,;<>]+\\.[^\\s@,;<>]+$/.test(recipient);\n  return {\n    pairedItem: { item: 0 },\n    json: {\n      outboxId: ev.id,\n      claimToken: ev.claim_token,\n      skipEmail,\n      recipient,\n      subject: `[${ev.payload.window} Reminder] ${ev.payload.campaign_name}`,\n      message: `Hi ${ev.payload.student_name},\\n\\nReminder (${ev.payload.window} prior): ${ev.payload.campaign_name} begins at ${ev.payload.workshop_at}.\\nJoin link: ${ev.payload.workshop_url || 'Check campaign updates'}`\n    }\n  };\n});"
       },
       "id": "cge04-prepare",
       "name": "Format Reminder",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [920, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "skip-unless-draft-allowed",
+              "leftValue": "={{ $json.skipEmail }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "cge04-delivery-guard",
+      "name": "Check If Delivery Disabled",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1140, 300]
     },
     {
       "parameters": {
@@ -72,61 +111,63 @@
       "name": "Create Reminder Draft",
       "type": "n8n-nodes-base.gmail",
       "typeVersion": 2.1,
-      "position": [1140, 300],
+      "position": [1360, 300],
       "onError": "continueErrorOutput"
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/complete",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            { "name": "x-cge-internal-secret", "value": "={{$env.CGE_INTERNAL_SECRET}}" }
-          ]
-        },
+        "url": "={{ String($vars.CGE_APP_URL || '').trim().replace(/\\/+$/, '') + '/api/internal/automation/complete' }}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ id: $('Format Reminder').item.json.outboxId, claimToken: $('Format Reminder').item.json.claimToken, providerReference: $json.id || 'gmail-draft', deliveryStatus: 'drafted' }) }}"
+        "jsonBody": "={{ JSON.stringify({ id: $('Format Reminder').item.json.outboxId, claimToken: $('Format Reminder').item.json.claimToken, providerReference: $json.id || ($('Format Reminder').item.json.skipEmail ? 'delivery-disabled-acknowledged' : 'gmail-draft'), deliveryStatus: $('Format Reminder').item.json.skipEmail ? 'completed' : 'drafted' }) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": { "timeout": 10000 }
       },
       "id": "cge04-complete",
       "name": "Complete Reminder",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1380, 220]
+      "position": [1600, 220],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Campus Growth Engine API"
+        }
+      }
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/fail",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            { "name": "x-cge-internal-secret", "value": "={{$env.CGE_INTERNAL_SECRET}}" }
-          ]
-        },
+        "url": "={{ String($vars.CGE_APP_URL || '').trim().replace(/\\/+$/, '') + '/api/internal/automation/fail' }}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ id: $('Format Reminder').item.json.outboxId, claimToken: $('Format Reminder').item.json.claimToken, error: $json.error?.message || 'Reminder draft failed', needsReview: true }) }}"
+        "jsonBody": "={{ JSON.stringify({ id: $('Format Reminder').item.json.outboxId, claimToken: $('Format Reminder').item.json.claimToken, error: $json.error?.message || 'Reminder draft failed', needsReview: true }) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": { "timeout": 10000 }
       },
       "id": "cge04-fail",
       "name": "Flag Reminder Error",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1380, 400]
+      "position": [1600, 400],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Campus Growth Engine API"
+        }
+      }
     }
   ],
   "connections": {
     "Every 30 Minutes": { "main": [[{ "node": "Enqueue 24h & 1h Reminders", "type": "main", "index": 0 }]] },
     "Enqueue 24h & 1h Reminders": { "main": [[{ "node": "Claim Reminder Events", "type": "main", "index": 0 }]] },
     "Claim Reminder Events": { "main": [[{ "node": "Format Reminder", "type": "main", "index": 0 }]] },
-    "Format Reminder": { "main": [[{ "node": "Create Reminder Draft", "type": "main", "index": 0 }]] },
-    "Create Reminder Draft": {
-      "main": [
-        [{ "node": "Complete Reminder", "type": "main", "index": 0 }],
-        [{ "node": "Flag Reminder Error", "type": "main", "index": 0 }]
-      ]
-    }
+    "Format Reminder": { "main": [[{ "node": "Check If Delivery Disabled", "type": "main", "index": 0 }]] },
+    "Create Reminder Draft": { "main": [[{ "node": "Complete Reminder", "type": "main", "index": 0 }], [{ "node": "Flag Reminder Error", "type": "main", "index": 0 }]] },
+    "Check If Delivery Disabled": { "main": [[{ "node": "Complete Reminder", "type": "main", "index": 0 }], [{ "node": "Create Reminder Draft", "type": "main", "index": 0 }]] }
   },
   "settings": { "executionOrder": "v1" },
   "pinData": {}

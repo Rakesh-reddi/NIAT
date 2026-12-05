@@ -4,7 +4,9 @@
   "nodes": [
     {
       "parameters": {
-        "rule": { "interval": [{ "field": "hours", "hoursInterval": 24 }] }
+        "rule": {
+          "interval": [{ "field": "days", "daysInterval": 1 }]
+        }
       },
       "id": "cge05-schedule",
       "name": "Daily Schedule",
@@ -15,29 +17,75 @@
     {
       "parameters": {
         "method": "GET",
-        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/report",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            { "name": "x-cge-internal-secret", "value": "={{$env.CGE_INTERNAL_SECRET}}" }
-          ]
-        }
+        "url": "={{ String($vars.CGE_APP_URL || '').trim().replace(/\\/+$/, '') + '/api/internal/automation/report' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": { "timeout": 10000 }
       },
       "id": "cge05-fetch",
       "name": "Fetch Aggregate Report",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [460, 300]
+      "position": [460, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Campus Growth Engine API"
+        }
+      }
     },
     {
       "parameters": {
-        "jsCode": "const r = $input.first().json.report;\nconst summary = [\n  `Daily Growth Report — ${r.campaignName} (${r.campaignCode})`,\n  `Mode: ${r.campaignMode.toUpperCase()}`,\n  `Registrations: ${r.totalRegistrations} / ${r.targetRegistrations} (${r.targetAchievementPct}%)`,\n  `Expenditure: INR ${r.totalExpenditureRupees} / INR ${r.budgetRupees} (Remaining INR ${r.remainingBudgetRupees})`,\n  `Blended CPR: ${r.blendedCprRupees !== null ? 'INR ' + r.blendedCprRupees : 'N/A'}`,\n  `Referral Contribution: ${r.referralContributionPct}%`,\n].join('\\n');\nreturn [{ json: { subject: `[Daily Growth Report] ${r.campaignCode}: ${r.totalRegistrations}/${r.targetRegistrations}`, summary } }];"
+        "method": "GET",
+        "url": "={{ String($vars.CGE_APP_URL || '').trim().replace(/\\/+$/, '') + '/api/health' }}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "cge05-fetch-delivery-mode",
+      "name": "Read Application Delivery Mode",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [660, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $('Fetch Aggregate Report').first().json.report;\nconst health = $input.first().json;\nconst mode = health.ok === true ? health.emailDeliveryMode : 'disabled';\nconst recipient = String((mode === 'test_inbox' ? (health.integrations?.testEmailConfigured === true ? $vars.CGE_TEST_RECIPIENT : '') : mode === 'draft' ? $vars.CGE_REPORT_RECIPIENT : '') || '').trim();\nconst skipEmail = !/^[^\\s@,;<>]+@[^\\s@,;<>]+\\.[^\\s@,;<>]+$/.test(recipient);\nconst summary = [\n  `Daily Growth Report — ${r.campaignName} (${r.campaignCode})`,\n  `Mode: ${r.campaignMode.toUpperCase()}`,\n  `Registrations: ${r.totalRegistrations} / ${r.targetRegistrations} (${r.targetAchievementPct}%)`,\n  `Expenditure: INR ${r.totalExpenditureRupees} / INR ${r.budgetRupees} (Remaining INR ${r.remainingBudgetRupees})`,\n  `Blended CPR: ${r.blendedCprRupees !== null ? 'INR ' + r.blendedCprRupees : 'N/A'}`,\n  `Referral Contribution: ${r.referralContributionPct}%`,\n].join('\\n');\nreturn [{ json: { subject: `[Daily Growth Report] ${r.campaignCode}: ${r.totalRegistrations}/${r.targetRegistrations}`, summary, recipient, skipEmail } }];"
       },
       "id": "cge05-format",
       "name": "Build Aggregate Summary",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [700, 300]
+      "position": [880, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "skip-unless-draft-allowed",
+              "leftValue": "={{ $json.skipEmail }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "cge05-delivery-guard",
+      "name": "Check If Delivery Disabled",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1100, 300]
     },
     {
       "parameters": {
@@ -46,19 +94,21 @@
         "subject": "={{$json.subject}}",
         "emailType": "text",
         "message": "={{$json.summary}}",
-        "options": { "sendTo": "={{$env.CGE_REPORT_RECIPIENT || ''}}" }
+        "options": { "sendTo": "={{ $json.recipient }}" }
       },
       "id": "cge05-draft",
       "name": "Draft Internal Briefing",
       "type": "n8n-nodes-base.gmail",
       "typeVersion": 2.1,
-      "position": [940, 300]
+      "position": [1320, 300]
     }
   ],
   "connections": {
     "Daily Schedule": { "main": [[{ "node": "Fetch Aggregate Report", "type": "main", "index": 0 }]] },
-    "Fetch Aggregate Report": { "main": [[{ "node": "Build Aggregate Summary", "type": "main", "index": 0 }]] },
-    "Build Aggregate Summary": { "main": [[{ "node": "Draft Internal Briefing", "type": "main", "index": 0 }]] }
+    "Fetch Aggregate Report": { "main": [[{ "node": "Read Application Delivery Mode", "type": "main", "index": 0 }]] },
+    "Build Aggregate Summary": { "main": [[{ "node": "Check If Delivery Disabled", "type": "main", "index": 0 }]] },
+    "Read Application Delivery Mode": { "main": [[{ "node": "Build Aggregate Summary", "type": "main", "index": 0 }]] },
+    "Check If Delivery Disabled": { "main": [[], [{ "node": "Draft Internal Briefing", "type": "main", "index": 0 }]] }
   },
   "settings": { "executionOrder": "v1" },
   "pinData": {}

@@ -5,11 +5,11 @@
     {
       "parameters": {
         "rule": {
-          "interval": [{ "field": "minutes", "minutesInterval": 2 }]
+          "interval": [{ "field": "minutes", "minutesInterval": 30 }]
         }
       },
       "id": "cge01-schedule",
-      "name": "Every 2 Minutes",
+      "name": "Every 30 Minutes",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
       "position": [180, 260]
@@ -18,41 +18,49 @@
       "parameters": {
         "httpMethod": "POST",
         "path": "cge-registration-confirmation",
-        "options": {}
+        "options": {},
+        "authentication": "headerAuth",
+        "responseMode": "onReceived"
       },
       "id": "cge01-webhook",
       "name": "Optional Instant Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [180, 440]
+      "position": [180, 440],
+      "webhookId": "e633e2e5-560e-4521-8bd9-bc10e07aa432",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Campus Growth Engine API"
+        }
+      }
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/claim",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "x-cge-internal-secret",
-              "value": "={{$env.CGE_INTERNAL_SECRET}}"
-            }
-          ]
-        },
+        "url": "={{ String($vars.CGE_APP_URL || '').trim().replace(/\\/+$/, '') + '/api/internal/automation/claim' }}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={\"eventType\":\"registration_confirmation\",\"limit\":10,\"leaseSeconds\":120}",
-        "options": { "timeout": 10000 }
+        "jsonBody": "={{ {\"eventType\":\"registration_confirmation\",\"limit\":10,\"leaseSeconds\":120} }}",
+        "options": { "timeout": 10000 },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
       },
       "id": "cge01-claim",
       "name": "Claim Registration Events",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [420, 340]
+      "position": [420, 340],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Campus Growth Engine API"
+        }
+      }
     },
     {
       "parameters": {
-        "jsCode": "const items = $input.first().json.events || [];\nreturn items.map(ev => {\n  const appUrl = ev.deliveryConfig?.appUrl || $env.CGE_APP_URL;\n  const mode = ev.deliveryConfig?.emailDeliveryMode || 'disabled';\n  const refUrl = `${appUrl}/workshops/${ev.payload.campaign_slug}?code=${ev.payload.referral_code}`;\n  const waUrl = `https://wa.me/?text=${encodeURIComponent('Join me for ' + ev.payload.campaign_name + ': ' + refUrl)}`;\n  const recipient = mode === 'test_inbox' && ev.deliveryConfig?.testRecipient\n    ? ev.deliveryConfig.testRecipient\n    : ev.payload.email;\n  return {\n    json: {\n      outboxId: ev.id,\n      claimToken: ev.claim_token,\n      deliveryMode: mode,\n      skipEmail: mode === 'disabled',\n      recipient,\n      subject: `Confirmed: ${ev.payload.campaign_name}`,\n      htmlBody: `<p>Hi ${ev.payload.student_name},</p><p>You are registered for <strong>${ev.payload.campaign_name}</strong>.</p><p>Invite classmates using your personal referral link:<br/><a href=\"${refUrl}\">${refUrl}</a></p><p><a href=\"${waUrl}\">Share on WhatsApp</a></p>`\n    }\n  };\n});"
+        "jsCode": "const items = $input.first().json.events || [];\nreturn items.map(ev => {\n  const appUrl = ev.deliveryConfig?.appUrl || $vars.CGE_APP_URL;\n  const mode = ev.deliveryConfig?.emailDeliveryMode || 'disabled';\n  const refUrl = `${appUrl}/workshops/${ev.payload.campaign_slug}?code=${ev.payload.referral_code}`;\n  const waUrl = `https://wa.me/?text=${encodeURIComponent('Join me for ' + ev.payload.campaign_name + ': ' + refUrl)}`;\n  const recipient = String((mode === 'test_inbox' ? ev.deliveryConfig?.testRecipient : mode === 'draft' ? ev.payload.email : '') || '').trim();\n  const skipEmail = !/^[^\\s@,;<>]+@[^\\s@,;<>]+\\.[^\\s@,;<>]+$/.test(recipient);\n  return {\n    pairedItem: { item: 0 },\n    json: {\n      outboxId: ev.id,\n      claimToken: ev.claim_token,\n      deliveryMode: mode,\n      skipEmail,\n      recipient,\n      subject: `Confirmed: ${ev.payload.campaign_name}`,\n      htmlBody: `<p>Hi ${ev.payload.student_name},</p><p>You are registered for <strong>${ev.payload.campaign_name}</strong>.</p><p>Invite classmates using your personal referral link:<br/><a href=\"${refUrl}\">${refUrl}</a></p><p><a href=\"${waUrl}\">Share on WhatsApp</a></p>`\n    }\n  };\n});"
       },
       "id": "cge01-prepare",
       "name": "Prepare Email Content",
@@ -63,18 +71,32 @@
     {
       "parameters": {
         "conditions": {
-          "boolean": [
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
             {
-              "value1": "={{$json.skipEmail}}",
-              "value2": true
+              "id": "skip-unless-draft-allowed",
+              "leftValue": "={{ $json.skipEmail }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
             }
-          ]
-        }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
       },
       "id": "cge01-check-disabled",
       "name": "Check If Delivery Disabled",
       "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
+      "typeVersion": 2.2,
       "position": [880, 340]
     },
     {
@@ -84,9 +106,7 @@
         "subject": "={{$json.subject}}",
         "emailType": "html",
         "message": "={{$json.htmlBody}}",
-        "options": {
-          "sendTo": "={{$json.recipient}}"
-        }
+        "options": { "sendTo": "={{$json.recipient}}" }
       },
       "id": "cge01-gmail-draft",
       "name": "Create Gmail Draft",
@@ -98,71 +118,64 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/complete",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "x-cge-internal-secret",
-              "value": "={{$env.CGE_INTERNAL_SECRET}}"
-            }
-          ]
-        },
+        "url": "={{ String($vars.CGE_APP_URL || '').trim().replace(/\\/+$/, '') + '/api/internal/automation/complete' }}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ id: $('Prepare Email Content').item.json.outboxId, claimToken: $('Prepare Email Content').item.json.claimToken, providerReference: $json.id || 'delivery-disabled-acknowledged', deliveryStatus: $('Prepare Email Content').item.json.skipEmail ? 'completed' : 'drafted' }) }}"
+        "jsonBody": "={{ JSON.stringify({ id: $('Prepare Email Content').item.json.outboxId, claimToken: $('Prepare Email Content').item.json.claimToken, providerReference: $json.id || 'delivery-disabled-acknowledged', deliveryStatus: $('Prepare Email Content').item.json.skipEmail ? 'completed' : 'drafted' }) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": { "timeout": 10000 }
       },
       "id": "cge01-complete",
       "name": "Report Completion",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1380, 300]
+      "position": [1380, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Campus Growth Engine API"
+        }
+      }
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/fail",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "x-cge-internal-secret",
-              "value": "={{$env.CGE_INTERNAL_SECRET}}"
-            }
-          ]
-        },
+        "url": "={{ String($vars.CGE_APP_URL || '').trim().replace(/\\/+$/, '') + '/api/internal/automation/fail' }}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ id: $('Prepare Email Content').item.json.outboxId, claimToken: $('Prepare Email Content').item.json.claimToken, error: $json.error?.message || 'Gmail draft failed', needsReview: true }) }}"
+        "jsonBody": "={{ JSON.stringify({ id: $('Prepare Email Content').item.json.outboxId, claimToken: $('Prepare Email Content').item.json.claimToken, error: $json.error?.message || 'Gmail draft failed', needsReview: true }) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": { "timeout": 10000 }
       },
       "id": "cge01-fail",
       "name": "Flag Needs Review",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1380, 500]
+      "position": [1380, 500],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "Campus Growth Engine API"
+        }
+      }
     }
   ],
   "connections": {
-    "Every 2 Minutes": { "main": [[{ "node": "Claim Registration Events", "type": "main", "index": 0 }]] },
     "Optional Instant Webhook": { "main": [[{ "node": "Claim Registration Events", "type": "main", "index": 0 }]] },
     "Claim Registration Events": { "main": [[{ "node": "Prepare Email Content", "type": "main", "index": 0 }]] },
     "Prepare Email Content": { "main": [[{ "node": "Check If Delivery Disabled", "type": "main", "index": 0 }]] },
-    "Check If Delivery Disabled": {
-      "main": [
-        [{ "node": "Report Completion", "type": "main", "index": 0 }],
-        [{ "node": "Create Gmail Draft", "type": "main", "index": 0 }]
-      ]
-    },
-    "Create Gmail Draft": {
-      "main": [
-        [{ "node": "Report Completion", "type": "main", "index": 0 }],
-        [{ "node": "Flag Needs Review", "type": "main", "index": 0 }]
-      ]
-    }
+    "Check If Delivery Disabled": { "main": [[{ "node": "Report Completion", "type": "main", "index": 0 }], [{ "node": "Create Gmail Draft", "type": "main", "index": 0 }]] },
+    "Create Gmail Draft": { "main": [[{ "node": "Report Completion", "type": "main", "index": 0 }], [{ "node": "Flag Needs Review", "type": "main", "index": 0 }]] },
+    "Every 30 Minutes": { "main": [[{ "node": "Claim Registration Events", "type": "main", "index": 0 }]] }
   },
   "settings": {
     "executionOrder": "v1",
-    "errorWorkflow": "CGE-06 Error Handler"
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveExecutionProgress": false,
+    "saveManualExecutions": false
   },
   "pinData": {}
 }
