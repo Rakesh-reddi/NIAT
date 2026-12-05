@@ -80,7 +80,7 @@ The regression tests cover referral generation, legacy claim payloads, probe aut
 
 1. In **Vercel → Project Settings → Environment Variables**, confirm **Production** `EMAIL_TEST_RECIPIENT` is the Gmail inbox you control. Set Production `EMAIL_DELIVERY_MODE=test_inbox` when ready and redeploy the latest production deployment.
 2. Sign in to the live app as an administrator, then open the [demo workshop registration form](https://campus-growth-engine-rust.vercel.app/workshops/ai-project-60#register).
-3. Use **Fill Fictional Student** or enter a new, unique `@example.com` address. Keep workshop communications allowed. Select **Send this demo confirmation to the configured test inbox** and submit once. The inbox comes from Vercel, independent of the fictional address.
+3. Use **Fill Test Student** or enter a new, unique `@example.com` address. Keep **Receive workshop schedule & joining link reminders for this session** checked. Select **Send this demo confirmation to the configured test inbox** and click **Complete Free Registration** once. The inbox comes from Vercel, independent of the fictional address.
 4. Open Gmail and search for **Demo confirmation**. Refresh **Automation Center** and look for **sent** and the Gmail message ID on the **Demo confirmation** outbox row. That status means Gmail accepted the message. Checking the receiving inbox verifies arrival.
 5. If the job stays at **Delivery unconfirmed**, search the sending account’s Gmail Sent folder using the `CGE-` reference shown under **Inspect**. Do not retry the same confirmation. For a timed-out or disabled job, use a fresh fictional registration after checking the inbox and configuration.
 6. After the demonstration, restore Production `EMAIL_DELIVERY_MODE=disabled` and redeploy.
