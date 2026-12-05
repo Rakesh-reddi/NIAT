@@ -1,0 +1,133 @@
+{
+  "name": "CGE-04 Workshop Reminders",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [{ "field": "minutes", "minutesInterval": 30 }] }
+      },
+      "id": "cge04-schedule",
+      "name": "Every 30 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/reminders",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-cge-internal-secret", "value": "={{$env.CGE_INTERNAL_SECRET}}" }
+          ]
+        }
+      },
+      "id": "cge04-generate",
+      "name": "Enqueue 24h & 1h Reminders",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/claim",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-cge-internal-secret", "value": "={{$env.CGE_INTERNAL_SECRET}}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"eventType\":\"workshop_reminder\",\"limit\":25,\"leaseSeconds\":120}"
+      },
+      "id": "cge04-claim",
+      "name": "Claim Reminder Events",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const events = $input.first().json.events || [];\nreturn events.map(ev => ({\n  json: {\n    outboxId: ev.id,\n    claimToken: ev.claim_token,\n    recipient: ev.deliveryConfig?.testRecipient || ev.payload.email,\n    subject: `[${ev.payload.window} Reminder] ${ev.payload.campaign_name}`,\n    message: `Hi ${ev.payload.student_name},\\n\\nReminder (${ev.payload.window} prior): ${ev.payload.campaign_name} begins at ${ev.payload.workshop_at}.\\nJoin link: ${ev.payload.workshop_url || 'Check campaign updates'}`\n  }\n}));"
+      },
+      "id": "cge04-prepare",
+      "name": "Format Reminder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [920, 300]
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "operation": "create",
+        "subject": "={{$json.subject}}",
+        "emailType": "text",
+        "message": "={{$json.message}}",
+        "options": { "sendTo": "={{$json.recipient}}" }
+      },
+      "id": "cge04-draft",
+      "name": "Create Reminder Draft",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1140, 300],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/complete",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-cge-internal-secret", "value": "={{$env.CGE_INTERNAL_SECRET}}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ id: $('Format Reminder').item.json.outboxId, claimToken: $('Format Reminder').item.json.claimToken, providerReference: $json.id || 'gmail-draft', deliveryStatus: 'drafted' }) }}"
+      },
+      "id": "cge04-complete",
+      "name": "Complete Reminder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1380, 220]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/fail",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-cge-internal-secret", "value": "={{$env.CGE_INTERNAL_SECRET}}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ id: $('Format Reminder').item.json.outboxId, claimToken: $('Format Reminder').item.json.claimToken, error: $json.error?.message || 'Reminder draft failed', needsReview: true }) }}"
+      },
+      "id": "cge04-fail",
+      "name": "Flag Reminder Error",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1380, 400]
+    }
+  ],
+  "connections": {
+    "Every 30 Minutes": { "main": [[{ "node": "Enqueue 24h & 1h Reminders", "type": "main", "index": 0 }]] },
+    "Enqueue 24h & 1h Reminders": { "main": [[{ "node": "Claim Reminder Events", "type": "main", "index": 0 }]] },
+    "Claim Reminder Events": { "main": [[{ "node": "Format Reminder", "type": "main", "index": 0 }]] },
+    "Format Reminder": { "main": [[{ "node": "Create Reminder Draft", "type": "main", "index": 0 }]] },
+    "Create Reminder Draft": {
+      "main": [
+        [{ "node": "Complete Reminder", "type": "main", "index": 0 }],
+        [{ "node": "Flag Reminder Error", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {}
+}

@@ -1,0 +1,115 @@
+{
+  "name": "CGE-03 Campus Partner Onboarding",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [{ "field": "minutes", "minutesInterval": 10 }] }
+      },
+      "id": "cge03-trigger",
+      "name": "Every 10 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/claim",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-cge-internal-secret", "value": "={{$env.CGE_INTERNAL_SECRET}}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"eventType\":\"partner_onboarding\",\"limit\":10,\"leaseSeconds\":120}"
+      },
+      "id": "cge03-claim",
+      "name": "Claim Partner Onboarding",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const events = $input.first().json.events || [];\nreturn events.map(ev => ({\n  json: {\n    outboxId: ev.id,\n    claimToken: ev.claim_token,\n    recipient: ev.deliveryConfig?.testRecipient || ev.payload.partner_email,\n    subject: `Campus Partner Kit: ${ev.payload.campaign_name}`,\n    message: `Hi ${ev.payload.partner_name},\\n\\nWelcome to ${ev.payload.campaign_name}! Visit your Ambassador Portal at ${ev.deliveryConfig?.appUrl}/ambassador to copy your unique tracking link and shareable campus kit.`\n  }\n}));"
+      },
+      "id": "cge03-prepare",
+      "name": "Build Partner Welcome Copy",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "operation": "create",
+        "subject": "={{$json.subject}}",
+        "emailType": "text",
+        "message": "={{$json.message}}",
+        "options": { "sendTo": "={{$json.recipient}}" }
+      },
+      "id": "cge03-draft",
+      "name": "Draft Partner Onboarding Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [940, 300],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/complete",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-cge-internal-secret", "value": "={{$env.CGE_INTERNAL_SECRET}}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ id: $('Build Partner Welcome Copy').item.json.outboxId, claimToken: $('Build Partner Welcome Copy').item.json.claimToken, providerReference: $json.id || 'gmail-draft', deliveryStatus: 'drafted' }) }}"
+      },
+      "id": "cge03-complete",
+      "name": "Mark Complete",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1180, 220]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/fail",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-cge-internal-secret", "value": "={{$env.CGE_INTERNAL_SECRET}}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ id: $('Build Partner Welcome Copy').item.json.outboxId, claimToken: $('Build Partner Welcome Copy').item.json.claimToken, error: $json.error?.message || 'Partner onboarding failed', needsReview: true }) }}"
+      },
+      "id": "cge03-fail",
+      "name": "Mark Needs Review",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1180, 400]
+    }
+  ],
+  "connections": {
+    "Every 10 Minutes": { "main": [[{ "node": "Claim Partner Onboarding", "type": "main", "index": 0 }]] },
+    "Claim Partner Onboarding": { "main": [[{ "node": "Build Partner Welcome Copy", "type": "main", "index": 0 }]] },
+    "Build Partner Welcome Copy": { "main": [[{ "node": "Draft Partner Onboarding Email", "type": "main", "index": 0 }]] },
+    "Draft Partner Onboarding Email": {
+      "main": [
+        [{ "node": "Mark Complete", "type": "main", "index": 0 }],
+        [{ "node": "Mark Needs Review", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {}
+}

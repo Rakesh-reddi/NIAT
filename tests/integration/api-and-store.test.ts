@@ -1,0 +1,444 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { GET as getAmbassadorSummary } from "@/app/api/ambassador/summary/route";
+import { GET as getStudents } from "@/app/api/admin/students/route";
+import { POST as postRegister } from "@/app/api/public/register/route";
+import {
+  LOCAL_SANDBOX_ACCOUNTS,
+  SANDBOX_COOKIE_NAME,
+  signSandboxSessionToken,
+} from "@/lib/auth/session";
+import { LocalSandboxStore } from "@/lib/db/local-store";
+import {
+  generatePrivateAccessToken,
+  generateReferralCode,
+} from "@/lib/security/crypto";
+import { resetRateLimitsForTests } from "@/lib/security/rate-limit";
+
+const mockCookieMap = new Map<string, string>();
+
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get: (name: string) => {
+      const value = mockCookieMap.get(name);
+      return value ? { name, value } : undefined;
+    },
+    getAll: () =>
+      Array.from(mockCookieMap.entries()).map(([name, value]) => ({
+        name,
+        value,
+      })),
+    set: () => {},
+  }),
+}));
+
+let activeStore: LocalSandboxStore;
+
+vi.mock("@/lib/db", () => ({
+  getDataStore: () => activeStore,
+}));
+
+describe("Integration: Registration, Concurrency, RBAC, Outbox & Expenses", () => {
+  beforeEach(() => {
+    activeStore = new LocalSandboxStore({ persistToFile: false });
+    mockCookieMap.clear();
+    resetRateLimitsForTests();
+    process.env.DEMO_MODE = "true";
+    process.env.LOCAL_SANDBOX_MODE = "true";
+    process.env.N8N_INTERNAL_SECRET = "test-internal-secret-1234567890";
+    delete process.env.N8N_WEBHOOK_URL;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("1, 8, 9, 10 & 17. registers final-year student even when n8n is unavailable, attributes campus & referral links, and falls back on invalid codes", async () => {
+    // Campus attribution (?code=CAMP-7KD29) via HTTP handler while N8N_WEBHOOK_URL is unset
+    const req1 = new NextRequest("http://localhost:3000/api/public/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        campaignSlug: "ai-project-60",
+        name: "Kiranmai Rao",
+        email: "Kiranmai.Rao@Example.com",
+        collegeId: "00000000-0000-4000-8010-000000000001",
+        branch: "CSE",
+        academicYear: "4th Year",
+        graduationYear: 2027,
+        privacyAcknowledged: true,
+        workshopCommunicationPermission: true,
+        marketingPermission: false,
+        trackingCode: "CAMP-7KD29",
+      }),
+    });
+
+    const res1 = await postRegister(req1);
+    const body1 = await res1.json();
+    expect(res1.status).toBe(201);
+    expect(body1.ok).toBe(true);
+    expect(body1.registration.source).toBe("campus");
+    expect(body1.registration.referralCode).toMatch(/^REF-/);
+    expect(body1.automationQueued).toBe(true);
+    expect(body1.n8nNotified).toBe(false);
+
+    // Propagate cge_demo_session cookie emitted by res1 into the simulated browser jar
+    const demoCookie = res1.cookies.get("cge_demo_session");
+    if (demoCookie?.value) {
+      mockCookieMap.set("cge_demo_session", demoCookie.value);
+    }
+
+    // Student referral attribution using Kiranmai's generated referral code
+    const req2 = new NextRequest("http://localhost:3000/api/public/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        campaignSlug: "ai-project-60",
+        name: "Sandeep Varma",
+        email: "sandeep.varma@example.com",
+        collegeId: "00000000-0000-4000-8010-000000000002",
+        branch: "ECE",
+        academicYear: "Final Year",
+        privacyAcknowledged: true,
+        trackingCode: body1.registration.referralCode,
+      }),
+    });
+
+    const res2 = await postRegister(req2);
+    const body2 = await res2.json();
+    expect(res2.status).toBe(201);
+    expect(body2.registration.source).toBe("student_referral");
+
+    // Invalid tracking code falls back cleanly to direct
+    const req3 = new NextRequest("http://localhost:3000/api/public/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        campaignSlug: "ai-project-60",
+        name: "Deepthi Nair",
+        email: "deepthi.nair@example.com",
+        collegeId: "00000000-0000-4000-8010-000000000003",
+        branch: "IT",
+        academicYear: "4th Year",
+        privacyAcknowledged: true,
+        trackingCode: "NONEXISTENT-CODE-999",
+      }),
+    });
+    const res3 = await postRegister(req3);
+    const body3 = await res3.json();
+    expect(res3.status).toBe(201);
+    expect(body3.registration.source).toBe("direct");
+  });
+
+  it("4, 5, 6 & 11. blocks closed campaigns, duplicate registrations, concurrent duplicates, and self-referrals", async () => {
+    const snapshot = await activeStore.getCampaignSnapshot();
+    const campId = snapshot.campaign!.id;
+
+    // 5 & 6. Concurrent duplicate requests for the same email
+    const makePayload = () => ({
+      campaignSlug: "ai-project-60",
+      name: "Concurrent Tester",
+      email: "concurrent@example.com",
+      collegeId: "00000000-0000-4000-8010-000000000001",
+      branch: "CSE",
+      academicYear: "4th Year",
+      graduationYear: 2027,
+      rollNumber: null,
+      marketingPermission: false,
+      workshopCommunicationPermission: true,
+      trackingCode: null,
+      utmMetadata: {},
+      referralCode: generateReferralCode(),
+      referralAccessToken: generatePrivateAccessToken(),
+    });
+
+    const [rA, rB] = await Promise.all([
+      activeStore.registerStudent(makePayload()),
+      activeStore.registerStudent(makePayload()),
+    ]);
+
+    const successes = [rA, rB].filter((r) => r.ok);
+    const failures = [rA, rB].filter((r) => !r.ok);
+    expect(successes).toHaveLength(1);
+    expect(failures).toHaveLength(1);
+    if (!failures[0].ok) {
+      expect(failures[0].errorCode).toBe("DUPLICATE_REGISTRATION");
+    }
+
+    // 11. Self-referral prevention: create a second active campaign where student[0] registers using a link owned by student[0]
+    const camp2 = await activeStore.createCampaign({
+      code: "AI60-002",
+      slug: "ai-project-next",
+      name: "AI Project Bootcamp 2",
+      description: "Follow-up workshop",
+      target_registrations: 100,
+      budget_paise: 100_000,
+      start_at: new Date().toISOString(),
+      end_at: new Date(Date.now() + 86_400_000).toISOString(),
+      workshop_at: null,
+      workshop_url: null,
+      status: "active",
+      mode: "demo",
+      settings: {},
+    });
+
+    const student0 = snapshot.students[0];
+    await activeStore.createTrackingLink({
+      campaign_id: camp2.id,
+      code: "REF-SELF01",
+      source: "student_referral",
+      medium: "referral",
+      content_variant: "test",
+      owner_type: "student",
+      owner_id: student0.id,
+      active: true,
+    });
+
+    const selfRefAttempt = await activeStore.registerStudent({
+      campaignSlug: camp2.slug,
+      name: student0.name,
+      email: student0.normalized_email,
+      collegeId: student0.college_id,
+      branch: student0.branch,
+      academicYear: "4th Year",
+      graduationYear: 2027,
+      rollNumber: student0.roll_number,
+      marketingPermission: false,
+      workshopCommunicationPermission: true,
+      trackingCode: "REF-SELF01",
+      utmMetadata: {},
+      referralCode: generateReferralCode(),
+      referralAccessToken: generatePrivateAccessToken(),
+    });
+
+    expect(selfRefAttempt.ok).toBe(false);
+    if (!selfRefAttempt.ok) {
+      expect(selfRefAttempt.errorCode).toBe("SELF_REFERRAL_BLOCKED");
+    }
+
+    // 7. Existing student registers cleanly in another campaign without creating duplicate student row
+    const beforeStudents = (await activeStore.getCampaignSnapshot()).students.length;
+    const crossCamp = await activeStore.registerStudent({
+      campaignSlug: camp2.slug,
+      name: student0.name,
+      email: student0.normalized_email,
+      collegeId: student0.college_id,
+      branch: student0.branch,
+      academicYear: "4th Year",
+      graduationYear: 2027,
+      rollNumber: student0.roll_number,
+      marketingPermission: false,
+      workshopCommunicationPermission: true,
+      trackingCode: null,
+      utmMetadata: {},
+      referralCode: generateReferralCode(),
+      referralAccessToken: generatePrivateAccessToken(),
+    });
+    expect(crossCamp.ok).toBe(true);
+    const afterStudents = (await activeStore.getCampaignSnapshot()).students.length;
+    expect(afterStudents).toBe(beforeStudents);
+
+    // 4. Closed / paused campaign rejects new registrations
+    await activeStore.updateCampaign(campId, { status: "paused" });
+    const pausedAttempt = await activeStore.registerStudent({
+      campaignSlug: "ai-project-60",
+      name: "Late Student",
+      email: "late@example.com",
+      collegeId: student0.college_id,
+      branch: "CSE",
+      academicYear: "4th Year",
+      graduationYear: 2027,
+      rollNumber: null,
+      marketingPermission: false,
+      workshopCommunicationPermission: true,
+      trackingCode: null,
+      utmMetadata: {},
+      referralCode: generateReferralCode(),
+      referralAccessToken: generatePrivateAccessToken(),
+    });
+    expect(pausedAttempt.ok).toBe(false);
+    if (!pausedAttempt.ok) {
+      expect(pausedAttempt.errorCode).toBe("CAMPAIGN_CLOSED");
+    }
+  });
+
+  it("16 & 24. handles Gmail draft failures, needs_review isolation, and retry rules", async () => {
+    const claimed = await activeStore.claimOutboxEvents(
+      "registration_confirmation",
+      5,
+      120
+    );
+    expect(claimed.length).toBeGreaterThanOrEqual(1);
+    const evt = claimed[0];
+
+    // Uncertain Gmail failure -> needs_review
+    const flagged = await activeStore.failOutboxEvent({
+      id: evt.id,
+      claimToken: evt.claim_token!,
+      error: "Gmail API timeout after request dispatch",
+      needsReview: true,
+    });
+    expect(flagged?.status).toBe("needs_review");
+
+    // Retry must refuse needs_review events until human reconciles
+    const refusedRetry = await activeStore.retryOutboxEvent(evt.id);
+    expect(refusedRetry).toBeNull();
+
+    // Human reconciles review -> completed
+    const resolved = await activeStore.resolveOutboxNeedsReview(
+      evt.id,
+      "completed",
+      "gmail-draft-9988"
+    );
+    expect(resolved?.status).toBe("completed");
+    expect(resolved?.provider_reference).toBe("gmail-draft-9988");
+  });
+
+  it("18 & 19. blocks unauthorized admin access and enforces Campus Ambassador isolation", async () => {
+    // Unauthenticated call -> 401
+    const unauthReq = new NextRequest("http://localhost:3000/api/admin/students");
+    const unauthRes = await getStudents(unauthReq);
+    expect(unauthRes.status).toBe(401);
+
+    // Ambassador token trying to hit /api/admin/students -> 403 Forbidden
+    const ambActor = LOCAL_SANDBOX_ACCOUNTS.find(
+      (a) => a.actor.role === "campus_ambassador"
+    )!.actor;
+    mockCookieMap.set(SANDBOX_COOKIE_NAME, signSandboxSessionToken(ambActor));
+
+    const ambAdminRes = await getStudents(unauthReq);
+    expect(ambAdminRes.status).toBe(403);
+
+    // Ambassador hitting /api/ambassador/summary gets ONLY own partner & zero student PII
+    const ambSummaryRes = await getAmbassadorSummary();
+    expect(ambSummaryRes.status).toBe(200);
+    const summaryJson = await ambSummaryRes.json();
+    expect(summaryJson.partner.id).toBe(ambActor.partnerId);
+    expect(summaryJson.assignments).toHaveLength(1);
+    expect(JSON.stringify(summaryJson)).not.toContain("@example.com");
+  });
+
+  it("supports explicit expense reversal while blocking direct negative expense amounts", async () => {
+    const snap = await activeStore.getCampaignSnapshot();
+    await expect(
+      activeStore.createExpense({
+        campaign_id: snap.campaign!.id,
+        channel: "campus",
+        partner_id: null,
+        description: "Invalid negative",
+        amount_paise: -500,
+        expense_date: "2026-12-05",
+        is_simulated: true,
+      })
+    ).rejects.toThrow();
+
+    const firstExp = snap.expenses[0];
+    const reversal = await activeStore.reverseExpense(
+      firstExp.id,
+      "Duplicate vendor invoice reversed"
+    );
+    expect(reversal?.entry_type).toBe("reversal");
+    expect(reversal?.amount_paise).toBe(-firstExp.amount_paise);
+  });
+
+  it("isolates concurrent reviewer /demo sessions while keeping the 347 baseline and n8n queue clean", async () => {
+    const baseline = await activeStore.getCampaignSnapshot();
+    expect(baseline.registrations).toHaveLength(347);
+    const campId = baseline.campaign!.id;
+
+    const sessionA = await activeStore.createDemoSession(campId);
+    const sessionB = await activeStore.createDemoSession(campId);
+
+    const college = baseline.colleges[0];
+    const regA1 = await activeStore.registerStudent({
+      campaignSlug: "ai-project-60",
+      name: "Reviewer Student One",
+      email: "reviewer.one@example.com",
+      collegeId: college.id,
+      branch: "CSE",
+      academicYear: "4th Year",
+      graduationYear: 2027,
+      rollNumber: "22REV001",
+      marketingPermission: true,
+      workshopCommunicationPermission: true,
+      trackingCode: "CAMP-7KD29",
+      utmMetadata: {},
+      referralCode: generateReferralCode(),
+      referralAccessToken: generatePrivateAccessToken(),
+      demoSessionId: sessionA.id,
+    });
+    expect(regA1.ok).toBe(true);
+    if (!regA1.ok) return;
+
+    const regA2 = await activeStore.registerStudent({
+      campaignSlug: "ai-project-60",
+      name: "Reviewer Student Two",
+      email: "reviewer.two@example.com",
+      collegeId: baseline.colleges[1].id,
+      branch: "ECE",
+      academicYear: "4th Year",
+      graduationYear: 2027,
+      rollNumber: null,
+      marketingPermission: false,
+      workshopCommunicationPermission: true,
+      trackingCode: regA1.referralCode,
+      utmMetadata: {},
+      referralCode: generateReferralCode(),
+      referralAccessToken: generatePrivateAccessToken(),
+      demoSessionId: sessionA.id,
+    });
+    expect(regA2.ok).toBe(true);
+
+    // Session A sees 347 + 2 = 349; Session B and baseline still see 347
+    const snapA = await activeStore.getCampaignSnapshot(campId, {
+      demoSessionId: sessionA.id,
+    });
+    const snapB = await activeStore.getCampaignSnapshot(campId, {
+      demoSessionId: sessionB.id,
+    });
+    const snapBaseAfter = await activeStore.getCampaignSnapshot(campId);
+
+    expect(snapA.registrations).toHaveLength(349);
+    expect(snapB.registrations).toHaveLength(347);
+    expect(snapBaseAfter.registrations).toHaveLength(347);
+
+    // Claiming live outbox events for n8n MUST NOT pick up demo-isolated events
+    const claimedLive = await activeStore.claimOutboxEvents(
+      "registration_confirmation",
+      50,
+      120
+    );
+    expect(claimedLive.every((evt) => !evt.demo_session_id)).toBe(true);
+
+    // Simulate outreach outbox inside Session A
+    const unregisteredEligible = snapA.students.find(
+      (s) =>
+        s.marketing_permission &&
+        s.academic_year === "4th Year" &&
+        !snapA.registrations.some((r) => r.student_id === s.id)
+    );
+    expect(unregisteredEligible).toBeDefined();
+    const simulated = await activeStore.simulateDemoOutreachOutbox(
+      sessionA.id,
+      campId,
+      [unregisteredEligible!.id]
+    );
+    expect(simulated).toBe(1);
+    const snapAfterSim = await activeStore.getCampaignSnapshot(campId, {
+      demoSessionId: sessionA.id,
+    });
+    expect(
+      snapAfterSim.outbox.some(
+        (o) =>
+          o.demo_session_id === sessionA.id && o.event_type === "email_outreach"
+      )
+    ).toBe(true);
+
+    // Reset Session A restores count to 347 cleanly
+    await activeStore.resetDemoSession(sessionA.id);
+    const snapReset = await activeStore.getCampaignSnapshot(campId, {
+      demoSessionId: sessionA.id,
+    });
+    expect(snapReset.registrations).toHaveLength(347);
+  });
+});

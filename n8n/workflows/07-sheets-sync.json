@@ -1,0 +1,64 @@
+{
+  "name": "CGE-07 Optional Google Sheets Sync",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "cge07-manual",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/report",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-cge-internal-secret", "value": "={{$env.CGE_INTERNAL_SECRET}}" }
+          ]
+        }
+      },
+      "id": "cge07-fetch",
+      "name": "Fetch Aggregate Metrics",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const lb = $input.first().json.partnerLeaderboard || [];\nreturn lb.map(p => ({ json: p }));"
+      },
+      "id": "cge07-expand",
+      "name": "Expand Partner Rows (No Student PII)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": { "__rl": true, "mode": "id", "value": "={{$env.CGE_GOOGLE_SHEET_ID}}" },
+        "sheetName": { "__rl": true, "mode": "name", "value": "PartnerPerformance" },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": ["partnerName"]
+        }
+      },
+      "id": "cge07-sheets",
+      "name": "Sync Partner Performance Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [960, 300]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": { "main": [[{ "node": "Fetch Aggregate Metrics", "type": "main", "index": 0 }]] },
+    "Fetch Aggregate Metrics": { "main": [[{ "node": "Expand Partner Rows (No Student PII)", "type": "main", "index": 0 }]] },
+    "Expand Partner Rows (No Student PII)": { "main": [[{ "node": "Sync Partner Performance Sheet", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {}
+}

@@ -1,0 +1,54 @@
+import { NextResponse } from "next/server";
+import { getDataStore } from "@/lib/db";
+
+export async function GET(
+  _request: Request,
+  context: { params: Promise<{ slug: string }> }
+) {
+  try {
+    const { slug } = await context.params;
+    const store = getDataStore();
+    const [campaign, colleges] = await Promise.all([
+      store.getCampaignBySlug(slug),
+      store.listColleges(),
+    ]);
+
+    if (!campaign || campaign.status === "archived") {
+      return NextResponse.json(
+        { error: "Campaign not found." },
+        { status: 404 }
+      );
+    }
+
+    // Return ONLY public non-sensitive campaign & college dropdown data
+    return NextResponse.json({
+      campaign: {
+        id: campaign.id,
+        code: campaign.code,
+        slug: campaign.slug,
+        name: campaign.name,
+        description: campaign.description,
+        status: campaign.status,
+        mode: campaign.mode,
+        workshop_at: campaign.workshop_at,
+        settings: campaign.settings,
+      },
+      colleges: colleges.map((c) => ({
+        id: c.id,
+        short_code: c.short_code,
+        name: c.name,
+        city: c.city,
+        state: c.state,
+        relevant_branches: c.relevant_branches,
+      })),
+    });
+  } catch (err) {
+    return NextResponse.json(
+      {
+        error:
+          err instanceof Error ? err.message : "Failed to load campaign details.",
+      },
+      { status: 500 }
+    );
+  }
+}

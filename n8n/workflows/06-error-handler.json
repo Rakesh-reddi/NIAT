@@ -1,0 +1,29 @@
+{
+  "name": "CGE-06 Error Handler",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "cge06-trigger",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $input.first().json;\nconst message = String(err.execution?.error?.message || 'Unknown n8n workflow error').slice(0, 500);\nreturn [{ json: { workflowName: err.workflow?.name || 'unknown', executionId: err.execution?.id || '', sanitizedError: message, outboxId: err.execution?.lastNodeExecuted || null } }];"
+      },
+      "id": "cge06-sanitize",
+      "name": "Sanitize Error Details",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    }
+  ],
+  "connections": {
+    "Error Trigger": { "main": [[{ "node": "Sanitize Error Details", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {}
+}

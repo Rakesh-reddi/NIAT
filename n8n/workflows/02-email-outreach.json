@@ -1,0 +1,151 @@
+{
+  "name": "CGE-02 Authorized Email Outreach",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "minutes", "minutesInterval": 5 }]
+        }
+      },
+      "id": "cge02-schedule",
+      "name": "Every 5 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [180, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/claim",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-cge-internal-secret",
+              "value": "={{$env.CGE_INTERNAL_SECRET}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"eventType\":\"email_outreach\",\"limit\":10,\"leaseSeconds\":120}"
+      },
+      "id": "cge02-claim",
+      "name": "Claim Approved Outreach",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const events = $input.first().json.events || [];\nreturn events.map(ev => {\n  const appUrl = ev.deliveryConfig?.appUrl || $env.CGE_APP_URL;\n  const mode = ev.deliveryConfig?.emailDeliveryMode || 'disabled';\n  const regLink = `${appUrl}/workshops/${ev.payload.campaign_slug}?code=EMAIL001`;\n  const rawBody = ev.payload.template_body || 'Hi {{student_name}}, register for {{campaign_name}}: {{registration_link}}';\n  const renderedBody = rawBody\n    .replace(/\\{\\{\\s*student_name\\s*\\}\\}/g, ev.payload.student_name || '')\n    .replace(/\\{\\{\\s*college_name\\s*\\}\\}/g, ev.payload.college_name || '')\n    .replace(/\\{\\{\\s*campaign_name\\s*\\}\\}/g, ev.payload.campaign_name || '')\n    .replace(/\\{\\{\\s*registration_link\\s*\\}\\}/g, regLink);\n  const recipient = mode === 'test_inbox' && ev.deliveryConfig?.testRecipient\n    ? ev.deliveryConfig.testRecipient\n    : ev.payload.email;\n  return {\n    json: {\n      outboxId: ev.id,\n      claimToken: ev.claim_token,\n      skipEmail: mode === 'disabled',\n      recipient,\n      subject: ev.payload.template_subject || ev.payload.campaign_name,\n      message: renderedBody\n    }\n  };\n});"
+      },
+      "id": "cge02-render",
+      "name": "Render Safe Template",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.skipEmail}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "cge02-check-disabled",
+      "name": "Check If Delivery Disabled",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [880, 300]
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "operation": "create",
+        "subject": "={{$json.subject}}",
+        "emailType": "text",
+        "message": "={{$json.message}}",
+        "options": {
+          "sendTo": "={{$json.recipient}}"
+        }
+      },
+      "id": "cge02-gmail-draft",
+      "name": "Create Gmail Outreach Draft",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1120, 400],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/complete",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-cge-internal-secret",
+              "value": "={{$env.CGE_INTERNAL_SECRET}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ id: $('Render Safe Template').item.json.outboxId, claimToken: $('Render Safe Template').item.json.claimToken, providerReference: $json.id || 'delivery-disabled-acknowledged', deliveryStatus: $('Render Safe Template').item.json.skipEmail ? 'completed' : 'drafted' }) }}"
+      },
+      "id": "cge02-complete",
+      "name": "Mark Drafted",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1380, 260]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/fail",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-cge-internal-secret",
+              "value": "={{$env.CGE_INTERNAL_SECRET}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ id: $('Render Safe Template').item.json.outboxId, claimToken: $('Render Safe Template').item.json.claimToken, error: $json.error?.message || 'Gmail outreach draft failed', needsReview: true }) }}"
+      },
+      "id": "cge02-fail",
+      "name": "Report Needs Review",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1380, 440]
+    }
+  ],
+  "connections": {
+    "Every 5 Minutes": { "main": [[{ "node": "Claim Approved Outreach", "type": "main", "index": 0 }]] },
+    "Claim Approved Outreach": { "main": [[{ "node": "Render Safe Template", "type": "main", "index": 0 }]] },
+    "Render Safe Template": { "main": [[{ "node": "Check If Delivery Disabled", "type": "main", "index": 0 }]] },
+    "Check If Delivery Disabled": {
+      "main": [
+        [{ "node": "Mark Drafted", "type": "main", "index": 0 }],
+        [{ "node": "Create Gmail Outreach Draft", "type": "main", "index": 0 }]
+      ]
+    },
+    "Create Gmail Outreach Draft": {
+      "main": [
+        [{ "node": "Mark Drafted", "type": "main", "index": 0 }],
+        [{ "node": "Report Needs Review", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": { "executionOrder": "v1", "errorWorkflow": "CGE-06 Error Handler" },
+  "pinData": {}
+}

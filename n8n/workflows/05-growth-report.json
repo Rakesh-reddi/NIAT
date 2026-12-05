@@ -1,0 +1,65 @@
+{
+  "name": "CGE-05 Daily Growth Report",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [{ "field": "hours", "hoursInterval": 24 }] }
+      },
+      "id": "cge05-schedule",
+      "name": "Daily Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{$env.CGE_APP_URL}}/api/internal/automation/report",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "x-cge-internal-secret", "value": "={{$env.CGE_INTERNAL_SECRET}}" }
+          ]
+        }
+      },
+      "id": "cge05-fetch",
+      "name": "Fetch Aggregate Report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $input.first().json.report;\nconst summary = [\n  `Daily Growth Report — ${r.campaignName} (${r.campaignCode})`,\n  `Mode: ${r.campaignMode.toUpperCase()}`,\n  `Registrations: ${r.totalRegistrations} / ${r.targetRegistrations} (${r.targetAchievementPct}%)`,\n  `Expenditure: INR ${r.totalExpenditureRupees} / INR ${r.budgetRupees} (Remaining INR ${r.remainingBudgetRupees})`,\n  `Blended CPR: ${r.blendedCprRupees !== null ? 'INR ' + r.blendedCprRupees : 'N/A'}`,\n  `Referral Contribution: ${r.referralContributionPct}%`,\n].join('\\n');\nreturn [{ json: { subject: `[Daily Growth Report] ${r.campaignCode}: ${r.totalRegistrations}/${r.targetRegistrations}`, summary } }];"
+      },
+      "id": "cge05-format",
+      "name": "Build Aggregate Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "operation": "create",
+        "subject": "={{$json.subject}}",
+        "emailType": "text",
+        "message": "={{$json.summary}}",
+        "options": { "sendTo": "={{$env.CGE_REPORT_RECIPIENT || ''}}" }
+      },
+      "id": "cge05-draft",
+      "name": "Draft Internal Briefing",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [940, 300]
+    }
+  ],
+  "connections": {
+    "Daily Schedule": { "main": [[{ "node": "Fetch Aggregate Report", "type": "main", "index": 0 }]] },
+    "Fetch Aggregate Report": { "main": [[{ "node": "Build Aggregate Summary", "type": "main", "index": 0 }]] },
+    "Build Aggregate Summary": { "main": [[{ "node": "Draft Internal Briefing", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {}
+}
