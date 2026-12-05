@@ -1683,12 +1683,15 @@ export class LocalSandboxStore implements DataStore {
       const sess = (db.demo_sessions ?? []).find(
         (s) => s.id === sessionId && new Date(s.expires_at).getTime() > Date.now()
       );
-      if (!sess || sess.action_count >= 50) return 0;
+      if (!sess || sess.campaign_id !== campaignId || sess.action_count >= 50) return 0;
       const now = new Date().toISOString();
       let count = 0;
 
-      for (const sid of studentIds.slice(0, 10)) {
-        const st = db.students.find((s) => s.id === sid);
+      for (const sid of studentIds.slice(0, Math.min(10, 50 - sess.action_count))) {
+        const st = db.students.find((s) =>
+          s.id === sid && s.is_simulated &&
+          (!s.demo_session_id || s.demo_session_id === sessionId)
+        );
         if (!st || !st.marketing_permission || st.do_not_contact) continue;
         const idempKey = `demo-outreach:${sessionId}:${campaignId}:${sid}`;
         if (db.automation_outbox.some((o) => o.idempotency_key === idempKey)) {

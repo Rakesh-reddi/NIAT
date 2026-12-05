@@ -13,7 +13,7 @@ export async function GET(
       store.listColleges(),
     ]);
 
-    if (!campaign || campaign.status === "archived") {
+    if (!campaign || !["active", "paused", "completed"].includes(campaign.status)) {
       return NextResponse.json(
         { error: "Campaign not found." },
         { status: 404 }
@@ -31,7 +31,15 @@ export async function GET(
         status: campaign.status,
         mode: campaign.mode,
         workshop_at: campaign.workshop_at,
-        settings: campaign.settings,
+        settings: {
+          hero_headline: campaign.settings.hero_headline,
+          hero_subheadline: campaign.settings.hero_subheadline,
+          value_proposition: campaign.settings.value_proposition,
+          target_geography: campaign.settings.target_geography,
+          audience_eligibility: campaign.settings.audience_eligibility,
+          channels: campaign.settings.channels,
+          disclaimer: campaign.settings.disclaimer,
+        },
       },
       colleges: colleges.map((c) => ({
         id: c.id,

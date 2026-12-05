@@ -22,8 +22,8 @@ export default async function DashboardLayout({
   }
 
   const store = getDataStore();
-  const snapshot = await store.getCampaignSnapshot();
-  const campaign = snapshot.campaign;
+  const campaigns = await store.listCampaigns();
+  const campaign = campaigns.find(item => item.status === "active") ?? campaigns[0];
 
   return (
     <DashboardShell

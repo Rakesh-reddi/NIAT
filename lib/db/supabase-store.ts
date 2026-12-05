@@ -1346,10 +1346,14 @@ export class SupabaseStore implements DataStore {
     sessionId: string,
     plannerOverrides: Record<string, unknown>
   ) {
-    await this.db
+    const { data, error } = await this.db
       .from("demo_sessions")
       .update({ planner_overrides: plannerOverrides })
-      .eq("id", sessionId);
+      .eq("id", sessionId)
+      .gt("expires_at", new Date().toISOString())
+      .select("id")
+      .maybeSingle();
+    if (error || !data) throw new Error("Could not save the active demo session.");
   }
 
   async simulateDemoOutreachOutbox(
@@ -1358,14 +1362,16 @@ export class SupabaseStore implements DataStore {
     studentIds: string[]
   ): Promise<number> {
     const sess = await this.getDemoSession(sessionId);
-    if (!sess || sess.actionCount >= 50) return 0;
+    if (!sess || sess.campaignId !== campaignId || sess.actionCount >= 50) return 0;
 
     let count = 0;
-    for (const sid of studentIds.slice(0, 10)) {
+    for (const sid of studentIds.slice(0, Math.min(10, 50 - sess.actionCount))) {
       const { data: st } = await this.db
         .from("students")
         .select("id, name, normalized_email, marketing_permission, do_not_contact")
         .eq("id", sid)
+        .eq("is_simulated", true)
+        .or(`demo_session_id.is.null,demo_session_id.eq.${sessionId}`)
         .maybeSingle();
       if (!st || !st.marketing_permission || st.do_not_contact) continue;
 

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -81,6 +81,17 @@ const TABS = [
 
 type TabId = (typeof TABS)[number]["id"];
 
+function restoreDemoPlanner(overrides: DemoWorkspaceState["plannerOverrides"]): GrowthPlannerInputs {
+  return {
+    ...DEFAULT_PLANNER_INPUTS,
+    ...Object.fromEntries(
+      Object.entries(overrides).filter(([field, value]) =>
+        Object.hasOwn(DEFAULT_PLANNER_INPUTS, field) && Number.isFinite(value)
+      )
+    ),
+  };
+}
+
 export function DemoWorkspace({
   initialState,
   initialTab,
@@ -100,9 +111,8 @@ export function DemoWorkspace({
   );
   const [busy, setBusy] = useState(false);
 
-  const [planner, setPlanner] = useState<GrowthPlannerInputs>(
-    DEFAULT_PLANNER_INPUTS
-  );
+  const [planner, setPlanner] = useState(() => restoreDemoPlanner(initialState.plannerOverrides));
+  const plannerEdited = useRef(false);
   const projection = useMemo(
     () => calculateGrowthProjection(planner),
     [planner]
@@ -116,6 +126,9 @@ export function DemoWorkspace({
       .then((data: { ok?: boolean; state?: DemoWorkspaceState } | null) => {
         if (active && data?.ok && data.state) {
           setState(data.state);
+          if (!plannerEdited.current) {
+            setPlanner(restoreDemoPlanner(data.state.plannerOverrides));
+          }
         }
       })
       .catch(() => {});
@@ -139,6 +152,8 @@ export function DemoWorkspace({
       if (res.ok) {
         await refreshState();
         setCsvPreview(null);
+        plannerEdited.current = false;
+        setPlanner(DEFAULT_PLANNER_INPUTS);
         toast.success("Isolated demo session reset to 347 baseline.");
       }
     } finally {
@@ -234,14 +249,14 @@ export function DemoWorkspace({
       {/* Top Demo Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/95">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <Link href="/" className="flex items-center gap-2">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white">
                 <GraduationCap className="h-4 w-4" />
               </div>
-              <span className="text-sm font-semibold tracking-tight">
+              <h1 className="text-sm font-semibold tracking-tight">
                 Campus Growth Engine
-              </span>
+              </h1>
             </Link>
             <Badge variant="blue">Hosted Interactive Demo</Badge>
             <Badge variant="amber">
@@ -336,6 +351,7 @@ export function DemoWorkspace({
               <button
                 key={tab.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() => setActiveTab(tab.id)}
                 className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
                   active
@@ -795,8 +811,9 @@ export function DemoWorkspace({
                   ["referralConversionPct", "Referral Conv (%)"],
                 ].map(([field, label]) => (
                   <div key={field} className="space-y-1">
-                    <Label>{label}</Label>
+                    <Label htmlFor={`demo-planner-${field}`}>{label}</Label>
                     <Input
+                      id={`demo-planner-${field}`}
                       type="number"
                       value={
                         planner[
@@ -806,12 +823,13 @@ export function DemoWorkspace({
                           >
                         ]
                       }
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        plannerEdited.current = true;
                         setPlanner((prev) => ({
                           ...prev,
                           [field]: Math.max(0, Number(e.target.value) || 0),
-                        }))
-                      }
+                        }));
+                      }}
                     />
                   </div>
                 ))}

@@ -7,6 +7,7 @@ import {
   signDemoSessionId,
 } from "@/lib/demo/session";
 import { isPublicDemoEnabled, validateEnv } from "@/lib/env";
+import { getPublicDemoCampaign } from "@/lib/demo/snapshot";
 
 export const dynamic = "force-dynamic";
 
@@ -27,17 +28,18 @@ export async function GET(request: NextRequest) {
 
   try {
     const store = getDataStore();
+    const campaign = await getPublicDemoCampaign(store);
+    if (!campaign) {
+      return NextResponse.json({ error: "Demo campaign not seeded." }, { status: 404 });
+    }
     let sessionId = await getDemoSessionIdFromCookies();
     let shouldSetCookie = false;
 
     const existing = sessionId ? await store.getDemoSession(sessionId) : null;
-    if (!existing) {
-      const snap = await store.getCampaignSnapshot();
-      if (snap.campaign) {
-        const created = await store.createDemoSession(snap.campaign.id);
-        sessionId = created.id;
-        shouldSetCookie = true;
-      }
+    if (existing?.campaignId !== campaign.id) {
+      const created = await store.createDemoSession(campaign.id);
+      sessionId = created.id;
+      shouldSetCookie = true;
     }
 
     const state = await buildSanitizedDemoState({

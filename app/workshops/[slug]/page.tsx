@@ -67,7 +67,7 @@ export default async function PublicWorkshopPage({
     store.listColleges(),
   ]);
 
-  if (!campaign || campaign.status === "archived") {
+  if (!campaign || !["active", "paused", "completed"].includes(campaign.status)) {
     notFound();
   }
 

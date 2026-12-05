@@ -4,6 +4,7 @@ import { getDataStore } from "@/lib/db";
 import { getDemoSessionIdFromCookies } from "@/lib/demo/session";
 import { isPublicDemoEnabled, validateEnv } from "@/lib/env";
 import { checkRateLimit } from "@/lib/security/rate-limit";
+import { getPublicDemoCampaign } from "@/lib/demo/snapshot";
 
 const simSchema = z.object({
   studentIds: z.array(z.string().uuid()).min(1).max(10),
@@ -32,14 +33,14 @@ export async function POST(request: NextRequest) {
     }
 
     const store = getDataStore();
-    const snapshot = await store.getCampaignSnapshot(undefined, { demoSessionId });
-    if (!snapshot.campaign) {
+    const campaign = await getPublicDemoCampaign(store);
+    if (!campaign) {
       return NextResponse.json({ error: "Campaign missing." }, { status: 404 });
     }
 
     const simulated = await store.simulateDemoOutreachOutbox(
       demoSessionId,
-      snapshot.campaign.id,
+      campaign.id,
       parsed.data.studentIds
     );
 

@@ -73,6 +73,13 @@ test.describe("Campus Growth Engine E2E", () => {
     await expect(
       page.getByRole("heading", { name: /Campaign Executive Overview/i })
     ).toBeVisible();
+    const viewport = page.viewportSize();
+    if (viewport && viewport.width < 768) {
+      await page.setViewportSize({ width: 375, height: 812 });
+      await expect.poll(() =>
+        page.evaluate(() => document.documentElement.scrollWidth)
+      ).toBeLessThanOrEqual(375);
+    }
 
     // 5. Verify Roll-Number CSV Matcher on /outreach
     await page.goto("/outreach");
@@ -144,6 +151,14 @@ test.describe("Campus Growth Engine E2E", () => {
     await expect(page.getByText(/Validation Breakdown/i)).toBeVisible();
     await page.getByRole("button", { name: /Simulate Approved Outbox/i }).click();
     await expect(page.getByText(/Automation Outbox Status/i).first()).toBeVisible();
+
+    await page.getByRole("button", { name: "Growth Planner", exact: true }).click();
+    await page.getByLabel("College Communities").fill("19");
+    await page.getByRole("button", { name: "Save Demo Assumptions" }).click();
+    await expect(page.getByText(/Planner assumptions saved/i)).toBeVisible();
+    await page.reload();
+    await page.getByRole("button", { name: "Growth Planner", exact: true }).click();
+    await expect(page.getByLabel("College Communities")).toHaveValue("19");
 
     // 5. Unauthenticated context visiting /dashboard must redirect to /login
     const unauthContext = await browser.newContext();

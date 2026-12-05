@@ -86,7 +86,7 @@ export async function POST(request: NextRequest) {
         ? await store.getDemoSession(existingDemoId)
         : null;
 
-      if (existingSession) {
+      if (existingSession?.campaignId === campaign.id) {
         activeDemoSessionId = existingSession.id;
       } else {
         const created = await store.createDemoSession(campaign.id);

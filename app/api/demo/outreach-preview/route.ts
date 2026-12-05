@@ -5,6 +5,7 @@ import { getDataStore } from "@/lib/db";
 import { getDemoSessionIdFromCookies } from "@/lib/demo/session";
 import { isPublicDemoEnabled, validateEnv } from "@/lib/env";
 import { checkRateLimit } from "@/lib/security/rate-limit";
+import { getPublicDemoSnapshot } from "@/lib/demo/snapshot";
 
 const previewSchema = z.object({
   csvContent: z.string().min(1).max(100_000),
@@ -28,7 +29,11 @@ export async function POST(request: NextRequest) {
 
     const demoSessionId = await getDemoSessionIdFromCookies();
     const store = getDataStore();
-    const snapshot = await store.getCampaignSnapshot(undefined, { demoSessionId });
+    const demo = await getPublicDemoSnapshot(store, demoSessionId);
+    if (!demo) {
+      return NextResponse.json({ error: "Demo campaign not seeded." }, { status: 404 });
+    }
+    const { snapshot } = demo;
 
     const matched = parseAndMatchOutreachCsv({
       csvContent: parsed.data.csvContent,

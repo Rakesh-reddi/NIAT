@@ -6,6 +6,7 @@ import {
 } from "@/features/analytics/metrics";
 import { getDataStore } from "@/lib/db";
 import { resolvePublicAppUrl } from "@/lib/env";
+import { getPublicDemoSnapshot } from "@/lib/demo/snapshot";
 
 function maskEmail(email: string): string {
   const [local, domain] = email.split("@");
@@ -19,13 +20,9 @@ export async function buildSanitizedDemoState(options: {
   requestHeaders?: Headers;
 }) {
   const store = getDataStore();
-  const snapshot = await store.getCampaignSnapshot(undefined, {
-    demoSessionId: options.demoSessionId,
-  });
-
-  if (!snapshot.campaign) {
-    return null;
-  }
+  const demo = await getPublicDemoSnapshot(store, options.demoSessionId);
+  if (!demo) return null;
+  const { snapshot, session: sessionInfo } = demo;
 
   const campaign = snapshot.campaign;
   const appUrl = resolvePublicAppUrl(options.requestHeaders);
@@ -137,13 +134,9 @@ export async function buildSanitizedDemoState(options: {
       isSessionRecord: Boolean(r.demo_session_id),
     }));
 
-  const sessionInfo = options.demoSessionId
-    ? await store.getDemoSession(options.demoSessionId)
-    : null;
-
   return {
     appUrl,
-    sessionId: options.demoSessionId,
+    sessionId: sessionInfo?.id ?? null,
     sessionActionCount: sessionInfo?.actionCount ?? 0,
     plannerOverrides: sessionInfo?.plannerOverrides ?? {},
     campaign: {

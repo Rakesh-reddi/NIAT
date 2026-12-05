@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { GET as getAmbassadorSummary } from "@/app/api/ambassador/summary/route";
 import { GET as getStudents } from "@/app/api/admin/students/route";
+import { GET as getPublicCampaign } from "@/app/api/public/campaigns/[slug]/route";
 import { POST as postRegister } from "@/app/api/public/register/route";
 import {
   LOCAL_SANDBOX_ACCOUNTS,
@@ -14,6 +15,7 @@ import {
   generateReferralCode,
 } from "@/lib/security/crypto";
 import { resetRateLimitsForTests } from "@/lib/security/rate-limit";
+import { getPublicDemoSnapshot } from "@/lib/demo/snapshot";
 
 const mockCookieMap = new Map<string, string>();
 
@@ -51,6 +53,39 @@ describe("Integration: Registration, Concurrency, RBAC, Outbox & Expenses", () =
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("keeps draft campaigns private and restricts the reviewer snapshot to the seeded demo", async () => {
+    const demo = await activeStore.getCampaignBySlug("ai-project-60");
+    if (!demo) throw new Error("The demo fixture is missing.");
+
+    const draft = await activeStore.createCampaign({
+      ...demo, code: "QA-DRAFT", slug: "qa-draft", name: "Fictional QA Draft", status: "draft",
+    });
+    const publicDraft = await getPublicCampaign(new Request("http://localhost"), {
+      params: Promise.resolve({ slug: draft.slug }),
+    });
+    expect(publicDraft.status).toBe(404);
+
+    await activeStore.updateCampaign(demo.id, {
+      settings: { ...demo.settings, email_test_recipient: "fixture@example.com" },
+    });
+    const publicDemo = await getPublicCampaign(new Request("http://localhost"), {
+      params: Promise.resolve({ slug: demo.slug }),
+    });
+    expect(publicDemo.status).toBe(200);
+    expect((await publicDemo.json()).campaign.settings).not.toHaveProperty("email_test_recipient");
+
+    const liveCampaign = await activeStore.createCampaign({
+      ...demo, code: "QA-LIVE", slug: "qa-live", mode: "live",
+    });
+    const otherSession = await activeStore.createDemoSession(liveCampaign.id);
+    const snapshot = await getPublicDemoSnapshot(activeStore, otherSession.id);
+    expect(snapshot?.snapshot.campaign.id).toBe(demo.id);
+    expect(snapshot?.session).toBeNull();
+
+    await activeStore.updateCampaign(demo.id, { mode: "live" });
+    expect(await getPublicDemoSnapshot(activeStore, null)).toBeNull();
   });
 
   it("1, 8, 9, 10 & 17. registers final-year student even when n8n is unavailable, attributes campus & referral links, and falls back on invalid codes", async () => {
