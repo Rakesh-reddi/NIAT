@@ -47,8 +47,8 @@ Public Pages (/, /demo, /workshops/[slug])
 
 ## Quick Setup & Deployment Guides
 
-1. **Cloud Database & Auth:** Follow [docs/SUPABASE_SETUP.md](./docs/SUPABASE_SETUP.md) (`0001..0004.sql`, `seed.sql`, Auth URLs, and `scripts/create-admin.ts`).
-2. **Vercel Live Hosting:** Follow [docs/DEPLOYMENT_GUIDE.md](./docs/DEPLOYMENT_GUIDE.md) (Vercel env vars including `SUPABASE_SECRET_KEY` + `LOCAL_SANDBOX_MODE=false`, private GitHub deployment, and smoke tests).
+1. **Cloud Database & Auth:** Follow [docs/SUPABASE_SETUP.md](./docs/SUPABASE_SETUP.md) for migrations `0001`–`0005`, `seed.sql`, Auth URLs, and `scripts/create-admin.ts`.
+2. **Vercel Live Hosting:** Follow [docs/DEPLOYMENT_GUIDE.md](./docs/DEPLOYMENT_GUIDE.md) for the existing GitHub repository, Vercel environment variables, and production smoke tests.
 3. **Optional Hosted n8n & Gmail:** Follow [docs/N8N_SETUP.md](./docs/N8N_SETUP.md).
 4. **Reviewer Walkthrough & Case Study:** See [docs/DEMO_SCRIPT.md](./docs/DEMO_SCRIPT.md) and [docs/ASSESSMENT_SUBMISSION.md](./docs/ASSESSMENT_SUBMISSION.md).
 

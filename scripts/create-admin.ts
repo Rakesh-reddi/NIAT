@@ -4,12 +4,10 @@ import { getSupabaseServerKey } from "../lib/env";
 async function main() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const { key: serviceKey } = getSupabaseServerKey(process.env);
-  const email = process.argv[2];
-  const password = process.argv[3];
+  const email = (process.env.CGE_ADMIN_EMAIL || process.argv[2])?.trim().toLowerCase();
+  const password = process.env.CGE_ADMIN_PASSWORD || process.argv[3];
   const fullName = process.argv[4] || "Campus Growth Admin";
-  const role =
-    (process.argv[5] as "admin" | "growth_manager" | "campus_ambassador") ||
-    "admin";
+  const role = process.argv[5] || "admin";
 
   if (!url || !serviceKey) {
     console.error(
@@ -19,8 +17,12 @@ async function main() {
   }
   if (!email || !password || password.length < 8) {
     console.error(
-      "Usage: npx tsx scripts/create-admin.ts <email> <password(8+ chars)> [full_name] [role]"
+      "Set CGE_ADMIN_EMAIL and CGE_ADMIN_PASSWORD (at least 8 characters)."
     );
+    process.exit(1);
+  }
+  if (!["admin", "growth_manager", "campus_ambassador"].includes(role)) {
+    console.error("Role must be admin, growth_manager, or campus_ambassador.");
     process.exit(1);
   }
 
@@ -36,7 +38,7 @@ async function main() {
     }
   );
   if (userErr || !userRes.user) {
-    console.error("Failed to create Auth user:", userErr?.message);
+    console.error("Failed to create Auth user:", userErr?.code ?? "no user returned");
     process.exit(1);
   }
 
@@ -44,20 +46,20 @@ async function main() {
     {
       auth_user_id: userRes.user.id,
       full_name: fullName,
-      email: email.toLowerCase(),
+      email,
       role,
     },
     { onConflict: "auth_user_id" }
   );
   if (profErr) {
-    console.error("Failed to create profile row:", profErr.message);
+    console.error("Auth user was created but the profile could not be provisioned:", profErr.code);
     process.exit(1);
   }
 
-  console.log(`Created ${role} user ${email} (auth_user_id=${userRes.user.id}).`);
+  console.log(`Created Supabase Auth user and application profile with the ${role} role.`);
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch(() => {
+  console.error("Admin provisioning failed unexpectedly.");
   process.exit(1);
 });

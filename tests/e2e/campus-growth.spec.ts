@@ -121,7 +121,10 @@ test.describe("Campus Growth Engine E2E", () => {
     await expect(page.getByText("348").first()).toBeVisible();
 
     // 3. Follow session referral link to register peer -> increments to 349
-    await page.getByRole("link", { name: /Test Referral Signup/i }).click();
+    const referralLink = page.getByRole("link", { name: /Test Referral Signup/i });
+    const referralHref = await referralLink.getAttribute("href");
+    expect(new URL(referralHref ?? "", page.url()).origin).toBe(new URL(page.url()).origin);
+    await referralLink.click();
     await page.getByLabel(/Full Name/i).fill("Demo Reviewer Beta");
     await page.getByLabel("Email Address *").fill(`demo.beta.${uniqueSuffix}@example.com`);
     await page.getByLabel("College *").selectOption({ index: 2 });

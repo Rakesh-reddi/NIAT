@@ -31,8 +31,7 @@ This status ledger strictly distinguishes verified implemented capabilities from
 
 ## 2. Remaining Manual Cloud Account Setup
 
-No cloud Supabase, GitHub, Vercel, or n8n credentials are present in this workspace environment, so the following steps require your account login:
+Supabase Cloud has been verified with migrations `0001`–`0005`, the 347-registration demo baseline, and staff sign-in. See the [Supabase setup guide](./SUPABASE_SETUP.md) to provision another project.
 
-1. **Supabase Cloud:** Create a Supabase project, run `supabase/migrations/0001..0004.sql` + `supabase/seed.sql` in SQL Editor, and create your staff user via `scripts/create-admin.ts` or Auth Dashboard + `public.profiles`.
-2. **Private GitHub + Vercel:** Push repository to a private GitHub repo, import into Vercel, add environment variables (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `LOCAL_SANDBOX_MODE=false`, `DEMO_MODE=true`, `PUBLIC_DEMO_ENABLED=true`, `EMAIL_DELIVERY_MODE=disabled`), deploy, then set `NEXT_PUBLIC_APP_URL` and update Supabase Auth Site/Redirect URLs.
-3. **Optional Hosted n8n Cloud & Gemini AI:** Import `n8n/workflows/*.json`, set `CGE_APP_URL` + `CGE_INTERNAL_SECRET`, and configure `N8N_WEBHOOK_URL` / `N8N_INTERNAL_SECRET` (plus optional `GEMINI_API_KEY`) in Vercel.
+1. **Vercel:** Link the existing public GitHub repository, add the environment variables from the [deployment guide](./DEPLOYMENT_GUIDE.md), and configure Supabase Auth with the production URL.
+2. **Optional Hosted n8n Cloud & Gemini AI:** Import `n8n/workflows/*.json`, set `CGE_APP_URL` + `CGE_INTERNAL_SECRET`, and configure `N8N_WEBHOOK_URL` / `N8N_INTERNAL_SECRET` (plus optional `GEMINI_API_KEY`) in Vercel.

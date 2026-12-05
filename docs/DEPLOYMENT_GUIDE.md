@@ -17,19 +17,19 @@ npm test
 npm run build
 ```
 
-4. Push the repository to a **private GitHub repository**:
+4. Review the staged changes and scan Git history for secrets and real student data. Push to `main` on the existing public GitHub repository using an account with write access:
 
 ```powershell
-git remote add origin https://github.com/<your-username>/<your-private-repo>.git
-git push -u origin master
+git remote get-url origin
+git push origin main
 ```
 
 ---
 
 ## 2. Configure Vercel Environment Variables
 
-1. Import the private GitHub repository in **Vercel -> Add New Project** (Framework Preset: **Next.js**).
-2. Add the following **Environment Variables** (all Environments: Production + Preview):
+1. Link the existing public GitHub repository in Vercel and select **Next.js** as the framework preset. Set `main` as the production branch.
+2. Add the following **Environment Variables** to the intended Vercel environment. Use the matching Supabase project keys for each environment. Set the server key's Vercel type to **Secret**.
 
 | Variable | Value / Guidance | Required |
 | --- | --- | --- |

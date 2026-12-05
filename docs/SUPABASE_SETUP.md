@@ -35,6 +35,7 @@ Open the Supabase **SQL Editor** and run each migration file in strict numerical
 2. `supabase/migrations/0002_rls_and_functions.sql` — Helper functions (`public.is_staff()`, `public.is_admin()`), Row Level Security policies across all tables, atomic `public.register_student_for_campaign`, and `public.claim_automation_outbox_events`.
 3. `supabase/migrations/0003_views.sql` — Safe analytics/reporting views.
 4. `supabase/migrations/0004_demo_sessions.sql` — Isolated cloud demo sessions (`public.demo_sessions`), `demo_session_id` scoping columns and partial unique indexes on mutable tables so baseline seeded records (`347`) stay untouched while each anonymous reviewer tests registrations, referrals, outreach simulations, and planner edits in an isolated session (`24h` expiry). Also excludes `demo_session_id IS NOT NULL` rows from `public.claim_automation_outbox_events`.
+5. `supabase/migrations/0005_cloud_access.sql` — Explicit Data API grants, caller-scoped reporting views, and server-only registration and outbox RPCs.
 
 ---
 
@@ -64,10 +65,10 @@ npx tsx scripts/seed.ts --sql-only
 
 Public `/login` checks both Supabase Auth credentials **and** a matching active row in `public.profiles` (`role`: `admin`, `growth_manager`, or `campus_ambassador`).
 
-Create an admin user using the provided helper script (with `.env.local` configured):
+Create an ignored `.env.admin.local` file containing `CGE_ADMIN_EMAIL` and `CGE_ADMIN_PASSWORD` (at least eight characters), then run the helper with both environment files:
 
 ```powershell
-npx tsx scripts/create-admin.ts <admin-email> <strong-password-min-8-chars> "Assessment Admin" admin
+node --env-file=.env.local --env-file=.env.admin.local --import tsx scripts/create-admin.ts
 ```
 
 Wait: Never commit real emails or passwords to Git or documentation. Alternatively, create a user in **Supabase Dashboard -> Authentication -> Users -> Add User** (check **Auto Confirm User**), then insert their profile row in SQL Editor:

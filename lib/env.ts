@@ -204,8 +204,12 @@ export function validateEnv(
  * Resolves the canonical public HTTPS origin without accidentally falling back
  * to localhost in hosted Vercel environments.
  */
-export function resolvePublicAppUrl(requestHeaders?: Headers): string {
-  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
+export function resolvePublicAppUrl(
+  requestHeaders?: Headers,
+  env: NodeJS.ProcessEnv = process.env
+): string {
+  // Read the server's URL at runtime so reused builds generate links for their current host.
+  const configured = env.NEXT_PUBLIC_APP_URL?.trim();
   const isVercel =
     process.env.VERCEL === "1" || Boolean(process.env.VERCEL_ENV);
 
